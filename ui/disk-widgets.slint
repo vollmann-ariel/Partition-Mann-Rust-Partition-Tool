@@ -81,7 +81,8 @@ export component DiskCard inherits Rectangle {
     in property <bool> disk-selected: false;
     callback pick(int);
     callback pick-disk();
-    background: card-area.has-hover && !root.disk-selected ? Theme.card-hover : Theme.card;
+    // Hovering the name or the empty parts of the card lights up the whole card.
+    background: (card-area.has-hover || head.has-hover) && !root.disk-selected ? Theme.btn-hover : Theme.card;
     border-width: root.disk-selected ? 2px : 1px;
     border-color: root.disk-selected ? Theme.accent : Theme.card-border;
     border-radius: 9px;
@@ -99,8 +100,6 @@ export component DiskCard inherits Rectangle {
         // Header: clicking it chooses the whole disk.
         Rectangle {
             height: 26px;
-            border-radius: 5px;
-            background: head.has-hover && !root.disk-selected ? Theme.btn-hover : transparent;
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;

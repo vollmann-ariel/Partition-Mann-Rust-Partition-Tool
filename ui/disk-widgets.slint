@@ -81,10 +81,14 @@ export component DiskCard inherits Rectangle {
     in property <bool> disk-selected: false;
     callback pick(int);
     callback pick-disk();
-    background: Theme.card;
+    background: card-area.has-hover && !root.disk-selected ? Theme.card-hover : Theme.card;
     border-width: root.disk-selected ? 2px : 1px;
     border-color: root.disk-selected ? Theme.accent : Theme.card-border;
     border-radius: 9px;
+
+    // Declared first, so it sits under the header and the partitions: any click on the card that
+    // they do not take (the gaps and margins) chooses the whole disk.
+    card-area := TouchArea { clicked => { root.pick-disk(); } }
 
     VerticalLayout {
         padding-top: 14px;

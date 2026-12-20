@@ -1,0 +1,57 @@
+# Builds the Windows executable from the tagged source and attaches it to a GitHub Release.
+# Usage: bump `version` in Cargo.toml, commit, then `git tag v0.1.0 && git push origin v0.1.0`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the version in Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match Cargo.toml version $version"
+          }
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # None of the unit tests writes to a disk.
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "partition_mann-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory -Path $name | Out-Null
+          Copy-Item target\release\partition_mann.exe, LICENSE, README.md $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+          @"
+          **Use at your own risk.** Partition Mann writes to real disks (create, format and delete partitions,
+          change a label or a drive letter). Back up your data first; there is no warranty of any kind.
+
+          The executable is not code-signed, so Windows SmartScreen may warn about it
+          (More info -> Run anyway). Without administrator rights it opens in read-only mode.
+          Run it with ``--simulate`` to check every operation against the real disks without writing anything.
+
+          SHA-256 of ``$name.zip``: ``$hash``
+          "@ | Set-Content release-notes.md
+          "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          body_path: release-notes.md
+          generate_release_notes: true

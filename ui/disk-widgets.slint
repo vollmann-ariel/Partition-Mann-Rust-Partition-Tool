@@ -84,7 +84,7 @@ export component DiskCard inherits Rectangle {
     background: Theme.card;
     border-width: root.disk-selected ? 2px : 1px;
     border-color: root.disk-selected ? Theme.accent : Theme.card-border;
-    border-radius: 8px;
+    border-radius: 9px;
 
     VerticalLayout {
         padding-top: 14px;
@@ -100,7 +100,7 @@ export component DiskCard inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
-                GlyphSlot { source: @image-url("icons/disk.svg"); size: 22px; tint: Theme.icon; }
+                GlyphSlot { source: @image-url("icons/disk.svg"); size: 22px; tint: Theme.text-dim; }
                 Text {
                     text: root.disk.title;
                     font-size: 14px;

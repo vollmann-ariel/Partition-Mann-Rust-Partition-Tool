@@ -1,7 +1,7 @@
 import { Button, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Row, DiskItem, DiagItem, PlanState } from "types.slint";
-import { Glyph, GlyphSlot, NavItem, IconButton, PrimaryButton, OpRow, CellText, ModalCard, PanelTitle, InfoLines } from "components.slint";
+import { Glyph, GlyphSlot, NavItem, IconButton, PrimaryButton, OpRow, CellText, ModalCard, PanelTitle, InfoLines, WindowButton } from "components.slint";
 import { DiskCard, LegendItem } from "disk-widgets.slint";
 import { PlanDialog } from "plan-dialog.slint";
 import { Select, TextField } from "inputs.slint";
@@ -30,8 +30,8 @@ component TableRow inherits Rectangle {
             font-weight: 700;
             horizontal-stretch: 1;
         }
-        if !root.data.header: CellText { text: root.data.title; horizontal-stretch: 24; color: root.data.pending ? Theme.warn : Theme.text; }
-        if !root.data.header: CellText { text: root.data.fs; horizontal-stretch: 9; }
+        if !root.data.header: CellText { text: root.data.title; horizontal-stretch: 22; color: root.data.pending ? Theme.warn : Theme.text; }
+        if !root.data.header: CellText { text: root.data.fs; horizontal-stretch: 11; }
         if !root.data.header: CellText { text: root.data.total; horizontal-stretch: 12; }
         if !root.data.header: CellText { text: root.data.used; horizontal-stretch: 12; }
         if !root.data.header: CellText { text: root.data.free; horizontal-stretch: 12; }
@@ -45,6 +45,9 @@ component TableRow inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Partition Mann";
+    icon: @image-url("icons/logo.png");
+    // No system title bar: the window is drawn here (rounded frame) and moved from its top strip.
+    no-frame: true;
     // Fixed size: the window can be neither resized nor maximised (minimum = maximum).
     preferred-width: 1240px;
     preferred-height: 760px;
@@ -52,7 +55,7 @@ export component MainWindow inherits Window {
     max-width: 1240px;
     min-height: 760px;
     max-height: 760px;
-    background: Theme.bg;
+    background: transparent;
     default-font-family: "Segoe UI";
     default-font-size: 13px;
 
@@ -131,6 +134,8 @@ export component MainWindow inherits Window {
     callback queue-op(string, string, string);
     callback apply(string);
     callback relaunch-admin();
+    callback minimize();
+    callback quit();
 
     // Shows a notice with its own title (the screens not implemented yet use it).
     function show-notice(title: string, message: string) {
@@ -139,540 +144,589 @@ export component MainWindow inherits Window {
         root.dialog = "message";
     }
 
-    HorizontalLayout {
-        // ---------- Side menu ----------
-        Rectangle {
-            width: 236px;
-            background: Theme.sidebar;
-            VerticalLayout {
-                padding: 10px;
-                padding-top: 14px;
-                spacing: 4px;
-                alignment: start;
-                Rectangle {
-                    height: 56px;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        spacing: 10px;
-                        alignment: start;
-                        GlyphSlot { source: @image-url("icons/partition.svg"); size: 26px; tint: Theme.accent; }
-                        Text {
-                            text: "Partition Mann";
-                            color: Theme.text;
-                            font-size: 17px;
-                            font-weight: 700;
-                            vertical-alignment: center;
+    // Frameless window: the rounded frame is drawn here, over a transparent window.
+    Rectangle {
+        background: Theme.frame;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.frame-border;
+        clip: true;
+
+        HorizontalLayout {
+            // ---------- Side menu ----------
+            Rectangle {
+                width: 238px;
+                VerticalLayout {
+                    padding: 12px;
+                    padding-top: 0px;
+                    spacing: 4px;
+                    alignment: start;
+                    // Logo and name, where a title bar would be.
+                    Rectangle {
+                        height: 56px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            spacing: 9px;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                Image { source: @image-url("icons/logo.png"); width: 38px; height: 38px; image-fit: contain; }
+                            }
+                            Text {
+                                text: "Partition Mann";
+                                color: Theme.text;
+                                font-size: 16px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
                         }
                     }
+                    Rectangle { height: 8px; }
+                    NavItem { icon: @image-url("icons/home.svg"); text: "Bienvenido"; alert: root.diag-alerts > 0; selected: root.section == 7; clicked => { root.section = 7; } }
+                    NavItem { icon: @image-url("icons/partition.svg"); text: "Gestor de partición"; selected: root.section == 0; clicked => { root.section = 0; } }
+                    NavItem { icon: @image-url("icons/clone.svg"); text: "Clonar disco"; selected: root.section == 1; clicked => { root.section = 1; } }
+                    NavItem { icon: @image-url("icons/convert.svg"); text: "Convertidor de disco"; selected: root.section == 2; clicked => { root.section = 2; } }
+                    NavItem { icon: @image-url("icons/recover.svg"); text: "Recuperar partición"; selected: root.section == 3; clicked => { root.section = 3; } }
+                    Rectangle {
+                        height: 17px;
+                        Rectangle { y: 8px; height: 1px; background: Theme.border; }
+                    }
+                    NavItem { icon: @image-url("icons/usb.svg"); text: "Medio de arranque"; selected: root.section == 4; clicked => { root.section = 4; } }
+                    NavItem { icon: @image-url("icons/clean.svg"); text: "Limpiar"; selected: root.section == 5; clicked => { root.section = 5; } }
+                    NavItem { icon: @image-url("icons/tools.svg"); text: "Herramientas integradas"; selected: root.section == 6; clicked => { root.section = 6; } }
                 }
-                NavItem { icon: @image-url("icons/home.svg"); text: "Bienvenido"; selected: root.section == 7; clicked => { root.section = 7; } }
-                NavItem { icon: @image-url("icons/partition.svg"); text: "Gestor de partición"; selected: root.section == 0; clicked => { root.section = 0; } }
-                NavItem { icon: @image-url("icons/clone.svg"); text: "Clonar disco"; selected: root.section == 1; clicked => { root.section = 1; } }
-                NavItem { icon: @image-url("icons/convert.svg"); text: "Convertidor de disco"; selected: root.section == 2; clicked => { root.section = 2; } }
-                NavItem { icon: @image-url("icons/recover.svg"); text: "Recuperar partición"; selected: root.section == 3; clicked => { root.section = 3; } }
-                Rectangle {
-                    height: 17px;
-                    Rectangle { y: 8px; height: 1px; background: Theme.border; }
-                }
-                NavItem { icon: @image-url("icons/usb.svg"); text: "Medio de arranque"; selected: root.section == 4; clicked => { root.section = 4; } }
-                NavItem { icon: @image-url("icons/clean.svg"); text: "Limpiar"; selected: root.section == 5; clicked => { root.section = 5; } }
-                NavItem { icon: @image-url("icons/tools.svg"); text: "Herramientas integradas"; selected: root.section == 6; clicked => { root.section = 6; } }
             }
-        }
 
-        // ---------- Main area ----------
-        Rectangle {
-            horizontal-stretch: 1;
+            // ---------- Main area ----------
             VerticalLayout {
-                padding: 20px;
-                padding-bottom: 8px;
-                spacing: 14px;
+                horizontal-stretch: 1;
+                // The top strip is free (window buttons); the panel is inset in the frame.
+                padding-top: 48px;
+                padding-right: 10px;
+                padding-bottom: 10px;
+                Rectangle {
+                background: Theme.bg;
+                border-radius: 10px;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 18px;
+                    padding-bottom: 10px;
+                    spacing: 14px;
 
-                // Header (only in the manager; the other screens bring their own title)
-                if root.section == 0: Rectangle {
-                    height: 36px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Text {
-                            text: "Discos/Unidades";
-                            font-size: 19px;
-                            font-weight: 700;
-                            color: Theme.text;
-                            vertical-alignment: center;
+                    // Header (only in the manager; the other screens bring their own title)
+                    if root.section == 0: Rectangle {
+                        height: 36px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Discos/Unidades";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.pending.length > 0: PrimaryButton {
+                                icon: @image-url("icons/check.svg");
+                                text: "Aplicar (\{root.pending.length})";
+                                usable: root.elevated && !root.busy;
+                                clicked => { root.open-op("apply"); }
+                            }
+                            IconButton { icon: @image-url("icons/undo.svg"); usable: root.can-undo; clicked => { root.undo(); } }
+                            IconButton { icon: @image-url("icons/redo.svg"); usable: root.can-redo; clicked => { root.redo(); } }
+                            Rectangle { width: 1px; background: Theme.border; }
+                            Rectangle {
+                                width: 72px;
+                                background: Theme.seg;
+                                border-radius: 7px;
+                                HorizontalLayout {
+                                    padding: 1px;
+                                    IconButton { width: 35px; icon: @image-url("icons/grid.svg"); selected: root.view == 0; clicked => { root.view = 0; } }
+                                    IconButton { width: 35px; icon: @image-url("icons/list.svg"); selected: root.view == 1; clicked => { root.view = 1; } }
+                                }
+                            }
+                            Rectangle { width: 1px; background: Theme.border; }
+                            IconButton { icon: @image-url("icons/refresh.svg"); usable: !root.busy; clicked => { root.refresh(); } }
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        if root.pending.length > 0: PrimaryButton {
-                            icon: @image-url("icons/check.svg");
-                            text: "Aplicar (\{root.pending.length})";
-                            usable: root.elevated && !root.busy;
-                            clicked => { root.open-op("apply"); }
-                        }
-                        IconButton { icon: @image-url("icons/undo.svg"); usable: root.can-undo; clicked => { root.undo(); } }
-                        IconButton { icon: @image-url("icons/redo.svg"); usable: root.can-redo; clicked => { root.redo(); } }
-                        Rectangle { width: 1px; background: Theme.border; }
-                        IconButton { icon: @image-url("icons/grid.svg"); selected: root.view == 0; clicked => { root.view = 0; } }
-                        IconButton { icon: @image-url("icons/list.svg"); selected: root.view == 1; clicked => { root.view = 1; } }
-                        Rectangle { width: 1px; background: Theme.border; }
-                        IconButton { icon: @image-url("icons/refresh.svg"); usable: !root.busy; clicked => { root.refresh(); } }
                     }
-                }
 
-                // Simulation-mode notice
-                if root.simulate && root.section == 0: Rectangle {
-                    height: 40px;
-                    background: Theme.accent-soft;
-                    border-radius: 6px;
-                    Text {
-                        x: 14px;
-                        width: parent.width - 28px;
-                        text: "Modo simulación: las operaciones se comprueban contra los discos reales, pero no se escribe nada.";
-                        vertical-alignment: center;
-                        font-size: 12px;
-                        color: Theme.text;
-                        overflow: elide;
-                    }
-                }
-
-                // Read-only-mode notice
-                if !root.elevated && root.section == 0: Rectangle {
-                    height: 40px;
-                    background: Theme.warning-bg;
-                    border-radius: 6px;
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 8px;
-                        padding-top: 4px;
-                        padding-bottom: 4px;
-                        spacing: 14px;
+                    // Simulation-mode notice
+                    if root.simulate && root.section == 0: Rectangle {
+                        height: 40px;
+                        background: Theme.accent-soft;
+                        border-radius: 6px;
                         Text {
-                            text: "Modo de solo lectura: para aplicar cambios hay que ejecutar la aplicación como administrador.";
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: "Modo simulación: las operaciones se comprueban contra los discos reales, pero no se escribe nada.";
                             vertical-alignment: center;
                             font-size: 12px;
-                            color: Theme.warning-text;
+                            color: Theme.text;
                             overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                        Button {
-                            horizontal-stretch: 0;
-                            text: "Reiniciar como administrador";
-                            clicked => { root.relaunch-admin(); }
-                        }
-                    }
-                }
-
-                // Section content
-                Rectangle {
-                    vertical-stretch: 1;
-
-                    if root.section == 0: HorizontalLayout {
-                        spacing: 20px;
-
-                        // Disks: cards or list
-                        Rectangle {
-                            horizontal-stretch: 1;
-
-                            if root.view == 0: ScrollView {
-                                width: parent.width;
-                                height: parent.height;
-                                VerticalLayout {
-                                    spacing: 14px;
-                                    alignment: start;
-                                    for d[di] in root.disks: DiskCard {
-                                        disk: d;
-                                        selected: root.selected;
-                                        disk-selected: root.selected-disk == di;
-                                        pick(id) => { root.select(id); }
-                                        pick-disk => { root.select-disk(di); }
-                                    }
-                                }
-                            }
-
-                            if root.view == 1: VerticalLayout {
-                                width: parent.width;
-                                height: parent.height;
-                                Rectangle {
-                                    height: 34px;
-                                    background: Theme.table-head;
-                                    border-radius: 6px;
-                                    HorizontalLayout {
-                                        padding-left: 14px;
-                                        padding-right: 10px;
-                                        spacing: 8px;
-                                        CellText { text: "Partición"; font-weight: 700; horizontal-stretch: 24; }
-                                        CellText { text: "Formato"; font-weight: 700; horizontal-stretch: 9; }
-                                        CellText { text: "Capacidad"; font-weight: 700; horizontal-stretch: 12; }
-                                        CellText { text: "Usado"; font-weight: 700; horizontal-stretch: 12; }
-                                        CellText { text: "Libre"; font-weight: 700; horizontal-stretch: 12; }
-                                        CellText { text: "Tipo"; font-weight: 700; horizontal-stretch: 19; }
-                                        CellText { text: "Estado"; font-weight: 700; horizontal-stretch: 13; }
-                                    }
-                                }
-                                ListView {
-                                    vertical-stretch: 1;
-                                    for r[i] in root.rows: TableRow {
-                                        data: r;
-                                        selected: r.header ? root.selected-disk == r.disk : root.selected == r.id;
-                                        alt: Math.mod(i, 2) == 1;
-                                        clicked => {
-                                            if (r.header) {
-                                                root.select-disk(r.disk);
-                                            } else {
-                                                root.select(r.id);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Operations panel
-                        Rectangle {
-                            width: 290px;
-                            ScrollView {
-                                width: parent.width;
-                                height: parent.height;
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    alignment: start;
-                                    if !root.has-selection && !root.has-disk-selection: Text {
-                                        text: "Selecciona un disco o una partición para ver las operaciones disponibles.";
-                                        wrap: word-wrap;
-                                        color: Theme.text-dim;
-                                    }
-                                    if root.has-disk-selection: VerticalLayout {
-                                        spacing: 2px;
-                                        PanelTitle {
-                                            title: root.dsel-title;
-                                            info-open: root.show-info;
-                                            info-clicked => { root.show-info = !root.show-info; }
-                                        }
-                                        if root.show-info: InfoLines { lines: root.dsel-lines; }
-                                        Rectangle { height: 10px; }
-                                        OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
-                                        OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
-                                        OpRow { icon: @image-url("icons/convert.svg"); text: root.dsel-convert; usable: false; }
-                                        Rectangle {
-                                            height: 36px;
-                                            Text {
-                                                x: 12px;
-                                                y: 8px;
-                                                width: parent.width - 12px;
-                                                height: parent.height - 8px;
-                                                overflow: elide;
-                                                text: "Las operaciones atenuadas aún no están implementadas.";
-                                                font-size: 11px;
-                                                color: Theme.text-dim;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
-                                    if root.has-selection: VerticalLayout {
-                                        spacing: 2px;
-                                        PanelTitle {
-                                            title: root.sel-title;
-                                            info-open: root.show-info;
-                                            info-clicked => { root.show-info = !root.show-info; }
-                                        }
-                                        if root.show-info: InfoLines { lines: root.sel-lines; }
-                                        Rectangle { height: 10px; }
-                                        // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
-                                        if root.free-space: VerticalLayout {
-                                            spacing: 2px;
-                                            OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
-                                            OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
-                                            OpRow { icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
-                                            OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
-                                        }
-                                        if !root.free-space: VerticalLayout {
-                                            spacing: 2px;
-                                            OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
-                                            OpRow { icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
-                                            OpRow { icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
-                                            OpRow { icon: @image-url("icons/merge.svg"); text: "Fusionar"; usable: false; }
-                                        }
-                                        if !root.free-space: Rectangle {
-                                            height: 36px;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                spacing: 6px;
-                                                alignment: start;
-                                                Text { text: "Más"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
-                                                GlyphSlot {
-                                                    source: @image-url("icons/chevron.svg");
-                                                    size: 14px;
-                                                    tint: Theme.accent;
-                                                    turn: root.more-open ? 180deg : 0deg;
-                                                }
-                                            }
-                                            TouchArea { clicked => { root.more-open = !root.more-open; } }
-                                        }
-                                        if !root.free-space && root.more-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-format == ""; hint: root.reason-format; clicked => { root.open-op("format"); } }
-                                            OpRow { icon: @image-url("icons/tag.svg"); text: "Cambiar etiqueta"; usable: root.reason-label == ""; hint: root.reason-label; clicked => { root.open-op("label"); } }
-                                            OpRow { icon: @image-url("icons/letter.svg"); text: "Cambiar letra de unidad"; usable: root.reason-letter == ""; hint: root.reason-letter; clicked => { root.open-op("letter"); } }
-                                        }
-                                        Rectangle {
-                                            height: 48px;
-                                            Text {
-                                                x: 12px;
-                                                y: 8px;
-                                                width: parent.width - 12px;
-                                                height: parent.height - 8px;
-                                                overflow: elide;
-                                                text: "Las operaciones atenuadas aún no están implementadas.";
-                                                font-size: 11px;
-                                                color: Theme.text-dim;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
-                                    Rectangle { height: 8px; }
-                                    Rectangle { height: 1px; background: Theme.border; }
-                                    Rectangle {
-                                        height: 30px;
-                                        Text {
-                                            x: 10px;
-                                            text: "Operaciones pendientes (\{root.pending.length})";
-                                            font-weight: 700;
-                                            color: Theme.text;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    for p in root.pending: Rectangle {
-                                        height: 38px;
-                                        Text {
-                                            x: 10px;
-                                            width: parent.width - 10px;
-                                            height: parent.height;
-                                            text: p;
-                                            wrap: word-wrap;
-                                            overflow: elide;
-                                            font-size: 12px;
-                                            color: Theme.text;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
 
-                    if root.section == 7: HomePage {
-                        diag: root.diag;
-                        alerts: root.diag-alerts;
-                        goto(n) => { root.section = n; }
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 1: ClonePage {
-                        os-name: root.os-name;
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 2: ConvertPage {
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 3: RecoverPage {
-                        disks: root.disks;
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 4: BootPage {
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 5: CleanPage {
-                        sys-known: root.sys-known;
-                        sys-name: root.sys-name;
-                        sys-total: root.sys-total;
-                        sys-free: root.sys-free;
-                        sys-used: root.sys-used;
-                        sys-free-frac: root.sys-free-frac;
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                    if root.section == 6: ToolsPage {
-                        notice(t, m) => { root.show-notice(t, m); }
-                    }
-                }
-
-                // Colour legend
-                if root.section == 0 && root.view == 0: HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        background: Theme.card;
+                    // Read-only-mode notice
+                    if !root.elevated && root.section == 0: Rectangle {
+                        height: 40px;
+                        background: Theme.warning-bg;
                         border-radius: 6px;
                         HorizontalLayout {
-                            padding: 9px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 22px;
-                            LegendItem { swatch: Theme.bar-primary; text: "Primaria"; }
-                            LegendItem { swatch: Theme.bar-logical; text: "Lógica"; }
-                            LegendItem { swatch: Theme.track; text: "Sin asignar"; checkered: true; }
-                            LegendItem { swatch: Theme.warn; text: "Cambio pendiente"; }
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 14px;
+                            Text {
+                                text: "Modo de solo lectura: para aplicar cambios hay que ejecutar la aplicación como administrador.";
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: Theme.warning-text;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                horizontal-stretch: 0;
+                                text: "Reiniciar como administrador";
+                                clicked => { root.relaunch-admin(); }
+                            }
+                        }
+                    }
+
+                    // Section content
+                    Rectangle {
+                        vertical-stretch: 1;
+
+                        if root.section == 0: HorizontalLayout {
+                            spacing: 20px;
+
+                            // Disks: cards or list
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                if root.view == 0: ScrollView {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    VerticalLayout {
+                                        spacing: 14px;
+                                        alignment: start;
+                                        for d[di] in root.disks: DiskCard {
+                                            disk: d;
+                                            selected: root.selected;
+                                            disk-selected: root.selected-disk == di;
+                                            pick(id) => { root.select(id); }
+                                            pick-disk => { root.select-disk(di); }
+                                        }
+                                    }
+                                }
+
+                                if root.view == 1: VerticalLayout {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    Rectangle {
+                                        height: 34px;
+                                        background: Theme.table-head;
+                                        border-radius: 6px;
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 10px;
+                                            spacing: 8px;
+                                            CellText { text: "Partición"; font-weight: 700; horizontal-stretch: 22; }
+                                            CellText { text: "Formato"; font-weight: 700; horizontal-stretch: 11; }
+                                            CellText { text: "Capacidad"; font-weight: 700; horizontal-stretch: 12; }
+                                            CellText { text: "Usado"; font-weight: 700; horizontal-stretch: 12; }
+                                            CellText { text: "Libre"; font-weight: 700; horizontal-stretch: 12; }
+                                            CellText { text: "Tipo"; font-weight: 700; horizontal-stretch: 19; }
+                                            CellText { text: "Estado"; font-weight: 700; horizontal-stretch: 13; }
+                                        }
+                                    }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for r[i] in root.rows: TableRow {
+                                            data: r;
+                                            selected: r.header ? root.selected-disk == r.disk : root.selected == r.id;
+                                            alt: Math.mod(i, 2) == 1;
+                                            clicked => {
+                                                if (r.header) {
+                                                    root.select-disk(r.disk);
+                                                } else {
+                                                    root.select(r.id);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { width: 1px; background: Theme.border; }
+
+                            // Operations panel
+                            Rectangle {
+                                width: 290px;
+                                ScrollView {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        if !root.has-selection && !root.has-disk-selection: Text {
+                                            text: "Selecciona un disco o una partición para ver las operaciones disponibles.";
+                                            wrap: word-wrap;
+                                            color: Theme.text-dim;
+                                        }
+                                        if root.has-disk-selection: VerticalLayout {
+                                            spacing: 2px;
+                                            PanelTitle {
+                                                title: root.dsel-title;
+                                                info-open: root.show-info;
+                                                info-clicked => { root.show-info = !root.show-info; }
+                                            }
+                                            if root.show-info: InfoLines { lines: root.dsel-lines; }
+                                            Rectangle { height: 10px; }
+                                            OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+                                            OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
+                                            OpRow { icon: @image-url("icons/convert.svg"); text: root.dsel-convert; usable: false; }
+                                            Rectangle {
+                                                height: 36px;
+                                                Text {
+                                                    x: 12px;
+                                                    y: 8px;
+                                                    width: parent.width - 12px;
+                                                    height: parent.height - 8px;
+                                                    overflow: elide;
+                                                    text: "Las operaciones atenuadas aún no están implementadas.";
+                                                    font-size: 11px;
+                                                    color: Theme.text-dim;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                        if root.has-selection: VerticalLayout {
+                                            spacing: 2px;
+                                            PanelTitle {
+                                                title: root.sel-title;
+                                                info-open: root.show-info;
+                                                info-clicked => { root.show-info = !root.show-info; }
+                                            }
+                                            if root.show-info: InfoLines { lines: root.sel-lines; }
+                                            Rectangle { height: 10px; }
+                                            // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
+                                            if root.free-space: VerticalLayout {
+                                                spacing: 2px;
+                                                OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+                                                OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
+                                                OpRow { icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
+                                                OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
+                                            }
+                                            if !root.free-space: VerticalLayout {
+                                                spacing: 2px;
+                                                OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
+                                                OpRow { icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
+                                                OpRow { icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
+                                                OpRow { icon: @image-url("icons/merge.svg"); text: "Fusionar"; usable: false; }
+                                            }
+                                            if !root.free-space: Rectangle {
+                                                height: 36px;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    spacing: 6px;
+                                                    alignment: start;
+                                                    Text { text: "Más"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
+                                                    GlyphSlot {
+                                                        source: @image-url("icons/chevron.svg");
+                                                        size: 14px;
+                                                        tint: Theme.accent;
+                                                        turn: root.more-open ? 180deg : 0deg;
+                                                    }
+                                                }
+                                                TouchArea { clicked => { root.more-open = !root.more-open; } }
+                                            }
+                                            if !root.free-space && root.more-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-format == ""; hint: root.reason-format; clicked => { root.open-op("format"); } }
+                                                OpRow { icon: @image-url("icons/tag.svg"); text: "Cambiar etiqueta"; usable: root.reason-label == ""; hint: root.reason-label; clicked => { root.open-op("label"); } }
+                                                OpRow { icon: @image-url("icons/letter.svg"); text: "Cambiar letra de unidad"; usable: root.reason-letter == ""; hint: root.reason-letter; clicked => { root.open-op("letter"); } }
+                                            }
+                                            Rectangle {
+                                                height: 48px;
+                                                Text {
+                                                    x: 12px;
+                                                    y: 8px;
+                                                    width: parent.width - 12px;
+                                                    height: parent.height - 8px;
+                                                    overflow: elide;
+                                                    text: "Las operaciones atenuadas aún no están implementadas.";
+                                                    font-size: 11px;
+                                                    color: Theme.text-dim;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                        Rectangle { height: 8px; }
+                                        Rectangle { height: 1px; background: Theme.border; }
+                                        Rectangle {
+                                            height: 30px;
+                                            Text {
+                                                x: 10px;
+                                                text: "Operaciones pendientes (\{root.pending.length})";
+                                                font-weight: 700;
+                                                color: Theme.text;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        for p in root.pending: Rectangle {
+                                            height: 38px;
+                                            Text {
+                                                x: 10px;
+                                                width: parent.width - 10px;
+                                                height: parent.height;
+                                                text: p;
+                                                wrap: word-wrap;
+                                                overflow: elide;
+                                                font-size: 12px;
+                                                color: Theme.text;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.section == 7: HomePage {
+                            diag: root.diag;
+                            alerts: root.diag-alerts;
+                            goto(n) => { root.section = n; }
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 1: ClonePage {
+                            os-name: root.os-name;
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 2: ConvertPage {
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 3: RecoverPage {
+                            disks: root.disks;
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 4: BootPage {
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 5: CleanPage {
+                            sys-known: root.sys-known;
+                            sys-name: root.sys-name;
+                            sys-total: root.sys-total;
+                            sys-free: root.sys-free;
+                            sys-used: root.sys-used;
+                            sys-free-frac: root.sys-free-frac;
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                        if root.section == 6: ToolsPage {
+                            notice(t, m) => { root.show-notice(t, m); }
+                        }
+                    }
+
+                    // Colour legend
+                    if root.section == 0 && root.view == 0: HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            background: Theme.card;
+                            border-radius: 7px;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            HorizontalLayout {
+                                padding: 9px;
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 22px;
+                                LegendItem { swatch: Theme.bar-primary; text: "Primaria"; }
+                                LegendItem { swatch: Theme.bar-logical; text: "Lógica"; }
+                                LegendItem { swatch: Theme.track; text: "Sin asignar"; checkered: true; }
+                                LegendItem { swatch: Theme.warn; text: "Cambio pendiente"; }
+                            }
+                        }
+                    }
+
+                    // Status
+                    if root.section == 0: Rectangle {
+                        height: 20px;
+                        Text {
+                            width: parent.width;
+                            text: root.status;
+                            font-size: 12px;
+                            color: Theme.text-dim;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }
+                }
+            }
+        }
 
-                // Status
-                if root.section == 0: Rectangle {
-                    height: 20px;
-                    Text {
-                        width: parent.width;
-                        text: root.status;
-                        font-size: 12px;
-                        color: Theme.text-dim;
-                        vertical-alignment: center;
-                        overflow: elide;
+        // ---------- Window buttons and drag strip ----------
+        // Declared after the layout so they stay on top of it, and before the dialogs so a dialog blocks them.
+        WindowMoveArea {
+            y: 0px;
+            height: 48px;
+        }
+        HorizontalLayout {
+            x: parent.width - self.width - 6px;
+            y: 4px;
+            height: 32px;
+            width: 88px;
+            WindowButton { bar: true; clicked => { root.minimize(); } }
+            WindowButton { icon: @image-url("icons/close.svg"); danger: true; usable: !root.busy; clicked => { root.quit(); } }
+        }
+
+        // ---------- Modal dialogs ----------
+        if root.dialog != "": Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: #000000a0;
+            TouchArea { }
+
+            if root.dialog == "format": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: "Formatear partición";
+                Text {
+                    text: "Se borrarán todos los datos de \{root.sel-title}. La operación se pondrá en cola y solo se ejecutará al pulsar Aplicar.";
+                    wrap: word-wrap;
+                    color: Theme.danger;
+                    font-size: 12px;
+                }
+                Text { text: "Etiqueta del volumen"; font-size: 12px; color: Theme.text-dim; }
+                TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
+                Text { text: "Sistema de archivos"; font-size: 12px; color: Theme.text-dim; }
+                Select { model: ["NTFS", "exFAT", "FAT32"]; value: root.dlg-fs; picked(v) => { root.dlg-fs = v; } }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("format", root.dlg-label, root.dlg-fs); } }
+                }
+            }
+
+            if root.dialog == "label": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: "Cambiar etiqueta";
+                Text { text: root.sel-title; wrap: word-wrap; color: Theme.text-dim; font-size: 12px; }
+                TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("label", root.dlg-label, ""); } }
+                }
+            }
+
+            if root.dialog == "letter": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: "Cambiar letra de unidad";
+                Text { text: root.sel-title; wrap: word-wrap; color: Theme.text-dim; font-size: 12px; }
+                Text { text: "Nueva letra"; font-size: 12px; color: Theme.text-dim; }
+                Select { model: root.free-letters; value: root.dlg-letter; picked(v) => { root.dlg-letter = v; } }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("letter", root.dlg-letter, ""); } }
+                }
+            }
+
+            if root.dialog == "delete": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: "Eliminar partición";
+                Text {
+                    text: "Se eliminará \{root.sel-title} y se perderán todos sus datos. La operación se pondrá en cola y solo se ejecutará al pulsar Aplicar.";
+                    wrap: word-wrap;
+                    color: Theme.danger;
+                    font-size: 12px;
+                }
+                InfoLines { lines: root.sel-lines; }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("delete", "", ""); } }
+                }
+            }
+
+            if root.dialog == "apply": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: "Aplicar operaciones pendientes";
+                Text { text: "Se ejecutarán en este orden sobre los discos reales:"; wrap: word-wrap; color: Theme.text; font-size: 12px; }
+                for p in root.pending: Text { text: p; wrap: word-wrap; color: Theme.text; }
+                if root.apply-needs-word: Text {
+                    text: root.apply-warning;
+                    wrap: word-wrap;
+                    color: Theme.danger;
+                    font-size: 12px;
+                }
+                if root.apply-needs-word: TextField { value: root.confirm-text; placeholder: "Escribe aquí la palabra de confirmación"; edited(t) => { root.confirm-text = t; } }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button {
+                        text: "Aplicar ahora";
+                        primary: true;
+                        enabled: !root.apply-needs-word || root.confirm-text == root.apply-word;
+                        clicked => { root.apply(root.confirm-text); }
                     }
                 }
             }
-        }
-    }
 
-    // ---------- Modal dialogs ----------
-    if root.dialog != "": Rectangle {
-        width: parent.width;
-        height: parent.height;
-        background: #000000a0;
-        TouchArea { }
+            if root.dialog == "plan": PlanDialog {
+                x: (parent.width - self.width) / 2;
+                // Fixed position: when the advanced options unfold, the dialog grows downward instead of jumping.
+                y: max(8px, (parent.height - 520px) / 2);
+                st: root.plan;
+                select(i) => { root.plan-select(i); }
+                drag(m, f) => { root.plan-drag(m, f); }
+                field(k, v) => { root.plan-field(k, v); }
+                step(k, d) => { root.plan-step(k, d); }
+                accept => { root.plan-accept(); }
+                close => { root.plan-close(); }
+            }
 
-        if root.dialog == "format": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: "Formatear partición";
-            Text {
-                text: "Se borrarán todos los datos de \{root.sel-title}. La operación se pondrá en cola y solo se ejecutará al pulsar Aplicar.";
-                wrap: word-wrap;
-                color: Theme.danger;
-                font-size: 12px;
-            }
-            Text { text: "Etiqueta del volumen"; font-size: 12px; color: Theme.text-dim; }
-            TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
-            Text { text: "Sistema de archivos"; font-size: 12px; color: Theme.text-dim; }
-            Select { model: ["NTFS", "exFAT", "FAT32"]; value: root.dlg-fs; picked(v) => { root.dlg-fs = v; } }
-            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
-                Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("format", root.dlg-label, root.dlg-fs); } }
-            }
-        }
-
-        if root.dialog == "label": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: "Cambiar etiqueta";
-            Text { text: root.sel-title; wrap: word-wrap; color: Theme.text-dim; font-size: 12px; }
-            TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
-            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
-                Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("label", root.dlg-label, ""); } }
-            }
-        }
-
-        if root.dialog == "letter": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: "Cambiar letra de unidad";
-            Text { text: root.sel-title; wrap: word-wrap; color: Theme.text-dim; font-size: 12px; }
-            Text { text: "Nueva letra"; font-size: 12px; color: Theme.text-dim; }
-            Select { model: root.free-letters; value: root.dlg-letter; picked(v) => { root.dlg-letter = v; } }
-            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
-                Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("letter", root.dlg-letter, ""); } }
-            }
-        }
-
-        if root.dialog == "delete": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: "Eliminar partición";
-            Text {
-                text: "Se eliminará \{root.sel-title} y se perderán todos sus datos. La operación se pondrá en cola y solo se ejecutará al pulsar Aplicar.";
-                wrap: word-wrap;
-                color: Theme.danger;
-                font-size: 12px;
-            }
-            InfoLines { lines: root.sel-lines; }
-            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
-                Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("delete", "", ""); } }
-            }
-        }
-
-        if root.dialog == "apply": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: "Aplicar operaciones pendientes";
-            Text { text: "Se ejecutarán en este orden sobre los discos reales:"; wrap: word-wrap; color: Theme.text; font-size: 12px; }
-            for p in root.pending: Text { text: p; wrap: word-wrap; color: Theme.text; }
-            if root.apply-needs-word: Text {
-                text: root.apply-warning;
-                wrap: word-wrap;
-                color: Theme.danger;
-                font-size: 12px;
-            }
-            if root.apply-needs-word: TextField { value: root.confirm-text; placeholder: "Escribe aquí la palabra de confirmación"; edited(t) => { root.confirm-text = t; } }
-            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
-                Button {
-                    text: "Aplicar ahora";
-                    primary: true;
-                    enabled: !root.apply-needs-word || root.confirm-text == root.apply-word;
-                    clicked => { root.apply(root.confirm-text); }
+            if root.dialog == "message": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: root.dlg-title == "" ? "Aviso" : root.dlg-title;
+                Text { text: root.dlg-message; wrap: word-wrap; color: Theme.text; }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Aceptar"; primary: true; clicked => { root.dialog = ""; root.dlg-title = ""; } }
                 }
             }
         }
 
-        if root.dialog == "plan": PlanDialog {
-            x: (parent.width - self.width) / 2;
-            // Fixed position: when the advanced options unfold, the dialog grows downward instead of jumping.
-            y: max(8px, (parent.height - 520px) / 2);
-            st: root.plan;
-            select(i) => { root.plan-select(i); }
-            drag(m, f) => { root.plan-drag(m, f); }
-            field(k, v) => { root.plan-field(k, v); }
-            step(k, d) => { root.plan-step(k, d); }
-            accept => { root.plan-accept(); }
-            close => { root.plan-close(); }
-        }
-
-        if root.dialog == "message": ModalCard {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            title: root.dlg-title == "" ? "Aviso" : root.dlg-title;
-            Text { text: root.dlg-message; wrap: word-wrap; color: Theme.text; }
-            HorizontalLayout {
-                alignment: end;
-                Button { text: "Aceptar"; primary: true; clicked => { root.dialog = ""; root.dlg-title = ""; } }
+        // ---------- Operation in progress ----------
+        if root.busy: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: #0b0d11c0;
+            TouchArea { }
+            Text {
+                text: root.busy-text;
+                font-size: 16px;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
             }
-        }
-    }
-
-    // ---------- Operation in progress ----------
-    if root.busy: Rectangle {
-        width: parent.width;
-        height: parent.height;
-        background: #0b0d11c0;
-        TouchArea { }
-        Text {
-            text: root.busy-text;
-            font-size: 16px;
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            wrap: word-wrap;
         }
     }
 }

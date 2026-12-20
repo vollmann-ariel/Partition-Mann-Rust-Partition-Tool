@@ -26,22 +26,28 @@ export component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <bool> selected;
+    // Red dot after the text (pending notices).
+    in property <bool> alert: false;
     callback clicked();
-    height: 44px;
-    border-radius: 6px;
+    height: 42px;
+    border-radius: 7px;
     background: root.selected ? Theme.sidebar-active : (ta.has-hover ? Theme.sidebar-hover : transparent);
 
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 10px;
         spacing: 14px;
-        GlyphSlot { source: root.icon; size: 20px; tint: root.selected ? white : Theme.icon; }
+        GlyphSlot { source: root.icon; size: 20px; tint: Theme.icon; }
         Text {
             text: root.text;
             color: Theme.text;
             font-size: 14px;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.alert: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.alert; }
         }
     }
     ta := TouchArea {
@@ -58,12 +64,12 @@ export component IconButton inherits Rectangle {
     width: 34px;
     height: 34px;
     border-radius: 6px;
-    background: root.selected ? Theme.accent-soft : (root.usable && ta.has-hover ? Theme.btn-hover : transparent);
+    background: root.selected ? Theme.seg-active : (root.usable && ta.has-hover ? Theme.btn-hover : transparent);
 
     Glyph {
         source: root.icon;
         size: 18px;
-        tint: !root.usable ? Theme.icon-dim : (root.selected ? Theme.accent : Theme.text);
+        tint: !root.usable ? Theme.icon-dim : Theme.text;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
@@ -214,7 +220,7 @@ export component ModalCard inherits Rectangle {
     in-out property <bool> help-open: false;
     callback close();
     width: 500px;
-    background: Theme.card;
+    background: Theme.modal;
     border-radius: 10px;
     border-width: 1px;
     border-color: Theme.card-border;
@@ -265,5 +271,37 @@ export component ModalCard inherits Rectangle {
             }
         }
         @children
+    }
+}
+
+// Window button (minimise / close) for the frameless window.
+export component WindowButton inherits Rectangle {
+    in property <image> icon;
+    // Draws a flat bar instead of the icon (minimise).
+    in property <bool> bar: false;
+    in property <bool> danger: false;
+    in property <bool> usable: true;
+    callback clicked();
+    width: 44px;
+    height: 32px;
+    background: root.usable && ta.has-hover ? (root.danger ? Theme.close-hover : Theme.btn-hover) : transparent;
+
+    if root.bar: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height / 2;
+        width: 11px;
+        height: 1px;
+        background: root.usable ? Theme.text : Theme.icon-dim;
+    }
+    if !root.bar: Glyph {
+        source: root.icon;
+        size: 15px;
+        tint: !root.usable ? Theme.icon-dim : (root.danger && ta.has-hover ? white : Theme.text);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        enabled: root.usable;
+        clicked => { root.clicked(); }
     }
 }

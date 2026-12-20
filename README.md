@@ -90,7 +90,7 @@ cargo run --release                   # read-only unless started as administrato
 cargo run --release -- --simulate     # checks everything against real disks, writes nothing
 ```
 
-The release binary is `target\release\partition_mann.exe`. The window has a fixed size.
+The release binary is `target\release\partition_mann.exe`. The window has a fixed size and no system title bar: it has its own minimise and close buttons and is moved by dragging its top strip.
 
 ## Tests
 

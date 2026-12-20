@@ -1019,6 +1019,26 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // The window has no system title bar: its own buttons call these.
+    ui.on_minimize({
+        let weak = ui.as_weak();
+        move || weak.unwrap().window().set_minimized(true)
+    });
+    ui.on_quit(|| {
+        let _ = slint::quit_event_loop();
+    });
+    // Alt+F4 and the taskbar's "Close window" must not interrupt operations that are writing to a disk.
+    ui.window().on_close_requested({
+        let weak = ui.as_weak();
+        move || {
+            if weak.upgrade().is_some_and(|ui| ui.get_busy()) {
+                slint::CloseRequestResponse::KeepWindowShown
+            } else {
+                slint::CloseRequestResponse::HideWindow
+            }
+        }
+    });
+
     start_refresh(&ui, &shared);
     ui.run()
 }

@@ -647,7 +647,7 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
             match scan {
                 Ok(s) => {
                     st.scan = Some(s);
-                    ui.set_status("Lista de discos actualizada".into());
+                    ui.set_status("".into());
                 }
                 Err(e) => ui.set_status(format!("Error al leer los discos: {e}").into()),
             }

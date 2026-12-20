@@ -108,6 +108,8 @@ export component MainWindow inherits Window {
     in property <float> sys-free-frac: 0;
 
     // --- UI state ---
+    // Width of the operations column; the legend under the disk cards is centred without it.
+    out property <length> ops-width: 290px;
     in-out property <int> selected: -1;
     in-out property <int> selected-disk: -1;
     // 0 manager · 1 clone · 2 converter · 3 recover · 4 boot media · 5 clean · 6 tools · 7 welcome
@@ -359,7 +361,7 @@ export component MainWindow inherits Window {
 
                             // Operations panel
                             VerticalLayout {
-                                width: 290px;
+                                width: root.ops-width;
                                 spacing: 10px;
                                 Rectangle {
                                 vertical-stretch: 1;
@@ -515,6 +517,9 @@ export component MainWindow inherits Window {
                     // Colour legend
                     if root.section == 0 && root.view == 0 && (root.legend-primary || root.legend-logical || root.legend-free || root.legend-pending): HorizontalLayout {
                         alignment: center;
+                        // Centred under the disk cards, not under the whole panel: leave out the operations
+                        // column and the two gaps and the divider that precede it.
+                        padding-right: root.ops-width + 41px;
                         Rectangle {
                             background: Theme.card;
                             border-radius: 7px;

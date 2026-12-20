@@ -1,0 +1,269 @@
+import { Theme } from "theme.slint";
+
+// Icono SVG teñido con un color.
+export component Glyph inherits Image {
+    in property <length> size: 20px;
+    in property <color> tint: Theme.text;
+    width: root.size;
+    height: root.size;
+    colorize: root.tint;
+    image-fit: contain;
+}
+
+// Icono centrado en vertical: dentro de un HorizontalLayout los hijos con alto fijo
+// se pegan arriba, así que se envuelven en este contenedor.
+export component GlyphSlot inherits VerticalLayout {
+    in property <image> source;
+    in property <length> size: 20px;
+    in property <color> tint: Theme.text;
+    in property <angle> turn: 0deg;
+    alignment: center;
+    Glyph { source: root.source; size: root.size; tint: root.tint; transform-rotation: root.turn; }
+}
+
+// Elemento del menú lateral.
+export component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 44px;
+    border-radius: 6px;
+    background: root.selected ? Theme.sidebar-active : (ta.has-hover ? Theme.sidebar-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 14px;
+        GlyphSlot { source: root.icon; size: 20px; tint: root.selected ? white : Theme.icon; }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Botón cuadrado con solo icono (cabecera).
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> usable: true;
+    in property <bool> selected: false;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: root.selected ? Theme.accent-soft : (root.usable && ta.has-hover ? Theme.btn-hover : transparent);
+
+    Glyph {
+        source: root.icon;
+        size: 18px;
+        tint: !root.usable ? Theme.icon-dim : (root.selected ? Theme.accent : Theme.text);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    ta := TouchArea {
+        enabled: root.usable;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Botón principal con color de acento.
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> usable: true;
+    callback clicked();
+    height: 34px;
+    border-radius: 6px;
+    background: root.usable ? (ta.has-hover ? Theme.accent-hover : Theme.accent) : Theme.btn-disabled-bg;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.width > 0: GlyphSlot { source: root.icon; size: 16px; tint: root.usable ? white : Theme.icon-dim; }
+        Text {
+            text: root.text;
+            color: root.usable ? white : Theme.icon-dim;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.usable;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Operación del panel derecho; si está bloqueada muestra el motivo.
+export component OpRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> usable: true;
+    callback clicked();
+    // Alto explícito: con motivo (hasta 2 líneas) la fila crece; Slint no mide bien texto envuelto en layouts anidados.
+    height: !root.usable && root.hint != "" ? 70px : 38px;
+    border-radius: 6px;
+    background: root.usable && ta.has-hover ? Theme.btn-hover : transparent;
+
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        GlyphSlot { source: root.icon; size: 20px; tint: root.usable ? Theme.icon : Theme.icon-dim; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.text;
+                font-size: 14px;
+                color: root.usable ? Theme.text : Theme.text-dim;
+                overflow: elide;
+            }
+            if !root.usable && root.hint != "": Text {
+                text: root.hint;
+                font-size: 11px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                overflow: elide;
+                min-height: 30px;
+                preferred-height: 30px;
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.usable;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Título del panel derecho: icono de disco, nombre y botón de información.
+export component PanelTitle inherits Rectangle {
+    in property <string> title;
+    in property <bool> info-open: false;
+    callback info-clicked();
+    height: 42px;
+    HorizontalLayout {
+        spacing: 10px;
+        padding-left: 10px;
+        GlyphSlot { source: @image-url("icons/disk.svg"); size: 26px; tint: Theme.icon; }
+        Text {
+            text: root.title;
+            font-size: 16px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/info.svg");
+                selected: root.info-open;
+                clicked => { root.info-clicked(); }
+            }
+        }
+    }
+}
+
+// Líneas de información que se despliegan bajo el título del panel derecho.
+export component InfoLines inherits VerticalLayout {
+    in property <[string]> lines;
+    for line in root.lines: Rectangle {
+        height: 20px;
+        Text {
+            x: 12px;
+            width: parent.width - 12px;
+            height: parent.height;
+            text: line;
+            font-size: 12px;
+            color: Theme.text-dim;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Texto de celda de tabla: ancho proporcional mediante horizontal-stretch.
+export component CellText inherits Text {
+    preferred-width: 0px;
+    min-width: 0px;
+    overflow: elide;
+    vertical-alignment: center;
+    font-size: 13px;
+    color: Theme.text;
+}
+
+// Tarjeta de los diálogos modales. Con `closable` añade una × en la cabecera (avisa con `close`);
+// con `help-text` añade un «?» que despliega esa ayuda bajo el título.
+export component ModalCard inherits Rectangle {
+    in property <string> title;
+    in property <bool> closable: false;
+    in property <string> help-text: "";
+    in-out property <bool> help-open: false;
+    callback close();
+    width: 500px;
+    background: Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    drop-shadow-blur: 28px;
+    drop-shadow-color: #000000aa;
+    // Sin esto la tarjeta ocuparía todo el alto de la ventana en vez del de su contenido.
+    height: content.preferred-height;
+
+    content := VerticalLayout {
+        padding: 22px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.title;
+                font-size: 17px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.help-text != "": IconButton {
+                icon: @image-url("icons/info.svg");
+                selected: root.help-open;
+                clicked => { root.help-open = !root.help-open; }
+            }
+            if root.closable: IconButton {
+                icon: @image-url("icons/close.svg");
+                clicked => { root.close(); }
+            }
+        }
+        if root.help-open && root.help-text != "": Rectangle {
+            height: 56px;
+            background: Theme.accent-faint;
+            border-radius: 6px;
+            Text {
+                x: 12px;
+                y: 6px;
+                width: parent.width - 24px;
+                height: parent.height - 12px;
+                text: root.help-text;
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        @children
+    }
+}

@@ -1,0 +1,215 @@
+import { Theme } from "theme.slint";
+import { Glyph, GlyphSlot } from "components.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// Campos de formulario con el aspecto de la aplicación. Ninguno guarda el valor por su cuenta:
+// reciben `value` y avisan de lo que el usuario cambia; quien los usa decide qué se queda.
+
+// Lista desplegable.
+export component Select inherits Rectangle {
+    in property <[string]> model;
+    in property <string> value;
+    in property <bool> enabled: true;
+    // Abre la lista hacia arriba (para los campos de la parte baja de un diálogo, que si no se saldría de la ventana).
+    in property <bool> up: false;
+    callback picked(string);
+
+    private property <length> list-height: min(root.model.length * 30px + 8px, 212px);
+
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.enabled && ta.has-hover ? Theme.accent : Theme.field-border;
+    background: root.enabled ? Theme.field : Theme.field-off;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        Text {
+            text: root.value;
+            font-size: 13px;
+            color: root.enabled ? Theme.text : Theme.text-dim;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        GlyphSlot {
+            source: @image-url("icons/chevron.svg");
+            size: 12px;
+            tint: root.enabled ? Theme.text-dim : Theme.icon-dim;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { pop.show(); }
+    }
+
+    pop := PopupWindow {
+        x: 0px;
+        y: root.up ? -root.list-height - 2px : root.height + 2px;
+        width: root.width;
+        height: root.list-height;
+        Rectangle {
+            background: Theme.menu;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding: 4px;
+                    for item in root.model: Rectangle {
+                        height: 30px;
+                        border-radius: 4px;
+                        background: ia.has-hover ? Theme.btn-hover : (item == root.value ? Theme.accent-soft : transparent);
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text: item;
+                            font-size: 13px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ia := TouchArea { clicked => { root.picked(item); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Número o tamaño que se escribe y que también se ajusta con dos flechas.
+// `committed` se emite al pulsar Intro o al salir del campo, solo si el texto cambió.
+export component Stepper inherits Rectangle {
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback committed(string);
+    callback step(int);
+
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.field-border;
+    background: root.enabled ? Theme.field : Theme.field-off;
+
+    // Rust deja siempre en `value` el valor ya interpretado (o el de antes si el texto no valía):
+    // se vuelve a mostrar eso, no lo escrito.
+    function commit() {
+        if (input.text != root.value) {
+            root.committed(input.text);
+        }
+        input.text = root.value;
+    }
+    changed value => { input.text = root.value; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        input := TextInput {
+            text: root.value;
+            enabled: root.enabled;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.accent;
+            accepted => { root.commit(); }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    root.commit();
+                }
+            }
+        }
+        VerticalLayout {
+            width: 24px;
+            Rectangle {
+                vertical-stretch: 1;
+                background: up.has-hover && root.enabled ? Theme.btn-hover : transparent;
+                Glyph {
+                    source: @image-url("icons/chevron.svg");
+                    size: 10px;
+                    tint: root.enabled ? Theme.text-dim : Theme.icon-dim;
+                    transform-rotation: 180deg;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                up := TouchArea { enabled: root.enabled; clicked => { root.step(1); } }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                background: down.has-hover && root.enabled ? Theme.btn-hover : transparent;
+                Glyph {
+                    source: @image-url("icons/chevron.svg");
+                    size: 10px;
+                    tint: root.enabled ? Theme.text-dim : Theme.icon-dim;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                down := TouchArea { enabled: root.enabled; clicked => { root.step(-1); } }
+            }
+        }
+    }
+}
+
+// Texto libre de una línea.
+export component TextField inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    callback edited(string);
+
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.field-border;
+    background: root.enabled ? Theme.field : Theme.field-off;
+
+    changed value => {
+        if (input.text != root.value) {
+            input.text = root.value;
+        }
+    }
+
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.value;
+        enabled: root.enabled;
+        font-size: 13px;
+        color: Theme.text;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.accent;
+        edited => { root.edited(self.text); }
+    }
+    if input.text == "" && root.placeholder != "": Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        font-size: 13px;
+        color: Theme.icon-dim;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// Fila de formulario: etiqueta a la izquierda y el campo (lo que se ponga dentro) a la derecha.
+export component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 10px;
+    height: 30px;
+    Text {
+        text: root.label;
+        font-size: 13px;
+        color: Theme.text-dim;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+    @children
+}

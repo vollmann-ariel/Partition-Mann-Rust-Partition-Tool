@@ -1,0 +1,364 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PlanState } from "types.slint";
+import { Glyph, GlyphSlot, ModalCard } from "components.slint";
+import { PartCell } from "disk-widgets.slint";
+import { Select, Stepper, TextField, FieldRow } from "inputs.slint";
+
+// Asa para arrastrar un borde de la partición.
+component Handle inherits Rectangle {
+    width: 16px;
+    height: 34px;
+    border-radius: 8px;
+    background: Theme.accent;
+    border-width: 2px;
+    border-color: Theme.card;
+    Glyph {
+        source: @image-url("icons/handle.svg");
+        size: 11px;
+        tint: white;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+// Barra del tramo en el que se puede mover la partición elegida: lo rayado es espacio libre que
+// queda sin asignar. Se arrastra un borde (cambia el tamaño) o el centro (la mueve).
+// `before` y `size` son fracciones de todo el tramo; lo que falta hasta 1 es el hueco de después.
+component EdgeBar inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <float> before;
+    in property <float> size;
+    in property <string> title;
+    in property <string> size-text;
+    // Modo ("left", "right" o "body") y posición del puntero como fracción de todo el tramo.
+    callback drag(string, float);
+
+    private property <length> pad: 12px;
+    private property <length> track: root.width - 2 * root.pad;
+    private property <length> left-x: root.pad + root.track * root.before;
+    private property <length> right-x: root.pad + root.track * (root.before + root.size);
+    pure function dist(a: length, b: length) -> length {
+        return max(a - b, b - a);
+    }
+
+    height: 76px;
+
+    Rectangle {
+        x: root.pad;
+        y: 4px;
+        width: root.track;
+        height: parent.height - 8px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.bg;
+        clip: true;
+        Image {
+            source: @image-url("icons/checker.svg");
+            width: parent.width;
+            height: parent.height;
+            image-fit: preserve;
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+        }
+    }
+    Rectangle {
+        x: root.left-x;
+        y: 4px;
+        width: max(root.right-x - root.left-x, 2px);
+        height: parent.height - 8px;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: Theme.card;
+        clip: true;
+        // Si la partición es muy estrecha, los textos no caben: se ocultan.
+        if root.right-x - root.left-x > 72px: VerticalLayout {
+            padding: 10px;
+            padding-left: 14px;
+            spacing: 6px;
+            alignment: center;
+            Text { text: root.title; font-size: 13px; font-weight: 700; color: Theme.text; overflow: elide; }
+            Rectangle { height: 6px; border-radius: 3px; background: Theme.track; }
+            Text { text: root.size-text; font-size: 12px; color: Theme.text-dim; overflow: elide; }
+        }
+    }
+    Handle { x: root.left-x - self.width / 2; y: (parent.height - self.height) / 2; }
+    Handle { x: root.right-x - self.width / 2; y: (parent.height - self.height) / 2; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        property <string> mode: "";
+        // Dónde se agarró la partición por el centro, como fracción desde su inicio.
+        property <float> grab: 0;
+        mouse-cursor: self.mode == "body" ? MouseCursor.grabbing
+            : self.mode != "" ? MouseCursor.ew-resize
+            : (root.dist(self.mouse-x, root.left-x) <= 12px || root.dist(self.mouse-x, root.right-x) <= 12px) ? MouseCursor.ew-resize
+            : (self.mouse-x > root.left-x && self.mouse-x < root.right-x) ? MouseCursor.grab
+            : MouseCursor.default;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                if (root.dist(self.mouse-x, root.left-x) <= 12px && root.dist(self.mouse-x, root.left-x) <= root.dist(self.mouse-x, root.right-x)) {
+                    self.mode = "left";
+                } else if (root.dist(self.mouse-x, root.right-x) <= 12px) {
+                    self.mode = "right";
+                } else if (self.mouse-x > root.left-x && self.mouse-x < root.right-x) {
+                    self.mode = "body";
+                    self.grab = (self.mouse-x - root.pad) / root.track - root.before;
+                } else {
+                    self.mode = "";
+                }
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                self.mode = "";
+            }
+        }
+        moved => {
+            if (self.mode == "") {
+                return;
+            }
+            let f = clamp((self.mouse-x - root.pad) / root.track, 0, 1);
+            if (self.mode == "body") {
+                root.drag("body", clamp(f - self.grab, 0, 1));
+            } else {
+                root.drag(self.mode, f);
+            }
+        }
+    }
+}
+
+// Diálogo para repartir un bloque de espacio sin asignar entre una o varias particiones nuevas.
+// Sirve para «Dividir disco» (varias; `st.multi`) y para «Crear partición» (una): solo cambia la fila
+// superior, que en el segundo caso no existe. Todo lo calcula Rust y llega ya hecho en `st`.
+export component PlanDialog inherits ModalCard {
+    in property <PlanState> st;
+    in-out property <bool> advanced: false;
+    callback select(int);
+    callback drag(string, float);
+    callback field(string, string);
+    callback step(string, int);
+    callback accept();
+
+    width: 860px;
+    title: root.st.title;
+    closable: true;
+    help-text: "Arrastra los bordes de la partición para cambiar su tamaño, o su centro para moverla; también puedes escribir los valores. Lo rayado es espacio que queda sin asignar. Si hay varias, pulsa una en la tira del disco para editarla. «Aceptar» no escribe nada todavía: añade la operación a la cola, y se ejecuta en el disco al pulsar «Aplicar».";
+
+    // Cuántas particiones y con qué tipo de tabla (solo al dividir).
+    if root.st.multi: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+        Text { text: "Dividir en"; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+        Stepper {
+            width: 92px;
+            value: root.st.count;
+            committed(v) => { root.field("count", v); }
+            step(d) => { root.step("count", d); }
+        }
+        Text { text: "particiones"; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+        Text {
+            text: root.st.style-note;
+            font-size: 11px;
+            color: Theme.text-dim;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text { text: "Estilo de tabla"; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+        Select {
+            width: 84px;
+            model: ["GPT", "MBR"];
+            value: root.st.style;
+            enabled: !root.st.style-locked;
+            picked(v) => { root.field("style", v); }
+        }
+    }
+
+    if root.st.strip-heading != "": Text {
+        text: root.st.strip-heading;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+    }
+
+    // Tira del disco: lo que ya hay, las particiones nuevas y los huecos.
+    Rectangle {
+        height: 80px;
+        background: Theme.bg;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        clip: true;
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 4px;
+            Rectangle {
+                width: 104px;
+                VerticalLayout {
+                    padding-left: 10px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: root.st.disk-title; font-size: 13px; font-weight: 700; color: Theme.text; overflow: elide; }
+                    Text { text: root.st.disk-size; font-size: 11px; color: Theme.text-dim; overflow: elide; }
+                    Text { text: root.st.disk-kind; font-size: 11px; color: Theme.text-dim; overflow: elide; }
+                }
+            }
+            for c in root.st.cells: PartCell {
+                part: c;
+                compact: true;
+                interactive: c.id >= 0;
+                selected: c.id >= 0 && c.id == root.st.sel;
+                clicked => { root.select(c.id); }
+            }
+        }
+    }
+
+    if root.st.bar-heading != "": Text {
+        text: root.st.bar-heading;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+    }
+
+    EdgeBar {
+        enabled: root.st.has-sel;
+        before: root.st.before-frac;
+        size: root.st.size-frac;
+        title: root.st.sel-title;
+        size-text: root.st.sel-size;
+        drag(m, f) => { root.drag(m, f); }
+    }
+
+    // Datos de la partición elegida.
+    HorizontalLayout {
+        spacing: 28px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            spacing: 10px;
+            FieldRow {
+                label: "Tamaño de la partición";
+                Stepper {
+                    width: 170px;
+                    value: root.st.f-size;
+                    committed(v) => { root.field("size", v); }
+                    step(d) => { root.step("size", d); }
+                }
+            }
+            FieldRow {
+                label: "Etiqueta";
+                TextField {
+                    width: 170px;
+                    value: root.st.f-label;
+                    placeholder: "Sin etiqueta";
+                    edited(t) => { root.field("label", t); }
+                }
+            }
+            if root.advanced: FieldRow {
+                label: "Espacio libre antes";
+                Stepper {
+                    width: 170px;
+                    value: root.st.f-before;
+                    committed(v) => { root.field("before", v); }
+                    step(d) => { root.step("before", d); }
+                }
+            }
+            if root.advanced: FieldRow {
+                label: "Tipo de partición";
+                Select {
+                    width: 170px;
+                    up: true;
+                    model: root.st.kinds;
+                    value: root.st.f-kind;
+                    picked(v) => { root.field("kind", v); }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            spacing: 10px;
+            FieldRow {
+                label: "Letra de unidad";
+                Select {
+                    width: 170px;
+                    up: true;
+                    model: root.st.letters;
+                    value: root.st.f-letter;
+                    picked(v) => { root.field("letter", v); }
+                }
+            }
+            FieldRow {
+                label: "Sistema de archivos";
+                Select {
+                    width: 170px;
+                    up: true;
+                    model: root.st.fs-list;
+                    value: root.st.f-fs;
+                    picked(v) => { root.field("fs", v); }
+                }
+            }
+            if root.advanced: FieldRow {
+                label: "Espacio libre después";
+                Stepper {
+                    width: 170px;
+                    value: root.st.f-after;
+                    committed(v) => { root.field("after", v); }
+                    step(d) => { root.step("after", d); }
+                }
+            }
+            if root.advanced: FieldRow {
+                label: "Tamaño de clúster";
+                Select {
+                    width: 170px;
+                    up: true;
+                    model: root.st.clusters;
+                    value: root.st.f-cluster;
+                    picked(v) => { root.field("cluster", v); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 22px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            Text { text: "Opciones avanzadas"; font-size: 13px; color: Theme.accent; vertical-alignment: center; }
+            GlyphSlot {
+                source: @image-url("icons/chevron.svg");
+                size: 14px;
+                tint: Theme.accent;
+                turn: root.advanced ? 180deg : 0deg;
+            }
+        }
+        TouchArea {
+            x: 0px;
+            width: 180px;
+            clicked => { root.advanced = !root.advanced; }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.st.issue;
+            font-size: 12px;
+            color: Theme.danger;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Button { text: "Cancelar"; clicked => { root.close(); } }
+        Button {
+            text: "Aceptar";
+            primary: true;
+            enabled: root.st.can-accept;
+            clicked => { root.accept(); }
+        }
+    }
+}

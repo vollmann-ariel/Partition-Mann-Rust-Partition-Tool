@@ -1,0 +1,66 @@
+// Fila de la tabla de particiones y celda del mapa de discos.
+export struct Row {
+    id: int,          // índice en la tabla (-2 en las cabeceras de disco)
+    header: bool,
+    title: string,    // p. ej. "D: Backup(NTFS)", "(EFI)", "(Sin asignar)"
+    fs: string,
+    total: string,
+    used: string,
+    free: string,
+    kind: string,
+    status: string,
+    weight: float,    // proporción del disco, para el ancho en el mapa
+    used-frac: float, // fracción usada, para la barra
+    tone: int,        // 0 primaria, 1 lógica, 2 sin asignar
+    disk: int,        // índice del disco al que pertenece (la cabecera de un disco lo elige)
+    locked: bool,     // partición ya existente que el diálogo de división no toca
+}
+
+export struct DiskItem {
+    title: string,
+    subtitle: string,
+    parts: [Row],
+}
+
+// Una comprobación del diagnóstico de la pantalla de bienvenida.
+export struct DiagItem {
+    ok: bool,
+    title: string,
+    detail: string,
+}
+
+// Todo lo que muestra el diálogo «Dividir disco» / «Crear partición» (el mismo para los dos). Lo calcula Rust.
+export struct PlanState {
+    multi: bool,            // true: reparte en varias; false: crea una sola
+    title: string,
+    strip-heading: string,
+    bar-heading: string,
+    count: string,
+    style: string,
+    style-locked: bool,
+    style-note: string,
+    disk-title: string,
+    disk-size: string,
+    disk-kind: string,
+    cells: [Row],           // tira del disco; id >= 0 = partición editable
+    sel: int,
+    has-sel: bool,
+    sel-title: string,
+    sel-size: string,
+    before-frac: float,     // fracciones del tramo editable de la partición elegida
+    size-frac: float,
+    f-size: string,
+    f-before: string,
+    f-after: string,
+    f-letter: string,
+    letters: [string],
+    f-label: string,
+    f-fs: string,
+    fs-list: [string],
+    f-kind: string,
+    kinds: [string],
+    f-cluster: string,
+    clusters: [string],
+    issue: string,
+    can-accept: bool,
+}

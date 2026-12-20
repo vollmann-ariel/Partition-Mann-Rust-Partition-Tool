@@ -1,0 +1,867 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { DiagItem, DiskItem } from "types.slint";
+import { Glyph, GlyphSlot, PrimaryButton } from "components.slint";
+import { PartCell } from "disk-widgets.slint";
+
+// Índices de sección a los que se puede saltar desde la bienvenida (los mismos que usa main.slint).
+// 0 gestor · 1 clonar · 2 convertidor · 3 recuperar · 4 medio de arranque · 5 limpiar · 6 herramientas · 7 bienvenida
+
+// ---------------------------------------------------------------- piezas comunes
+
+component PageHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 6px;
+    Text { text: root.title; font-size: 22px; font-weight: 700; color: Theme.text; }
+    Text { text: root.subtitle; font-size: 13px; color: Theme.text-dim; overflow: elide; }
+}
+
+component SectionLabel inherits Text {
+    font-size: 14px;
+    font-weight: 700;
+    color: Theme.text;
+}
+
+component RadioDot inherits Rectangle {
+    in property <bool> checked;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-width: 2px;
+    border-color: root.checked ? Theme.accent : Theme.icon-dim;
+    if root.checked: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+// Icono de las conversiones: dos etiquetas pequeñas y una flecha.
+component ConvBadge inherits Rectangle {
+    in property <string> src;
+    in property <string> dst;
+    width: 58px;
+    height: 50px;
+    border-radius: 8px;
+    background: Theme.accent-soft;
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        Text { text: root.src; font-size: 9px; color: Theme.text-dim; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: center;
+            Glyph { source: @image-url("icons/arrow-down.svg"); size: 10px; tint: Theme.accent; }
+        }
+        Text { text: root.dst; font-size: 10px; font-weight: 700; color: Theme.accent; horizontal-alignment: center; }
+    }
+}
+
+// Opción de un asistente: botón de radio, icono, título y descripción.
+component OptionCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> badge-src;
+    in property <string> badge-dst;
+    in property <string> title;
+    in property <string> extra;
+    in property <string> description;
+    in property <bool> checked;
+    callback clicked();
+    // Alto explícito: Slint no mide bien el texto envuelto dentro de layouts anidados.
+    height: 92px;
+    // Columnas iguales cuando va en una rejilla: el ancho no depende del texto.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.card-border;
+    background: root.checked ? Theme.accent-faint : (ta.has-hover ? Theme.card-hover : Theme.card);
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            RadioDot { checked: root.checked; }
+        }
+        if root.badge-src == "": GlyphSlot { source: root.icon; size: 40px; tint: Theme.icon; }
+        if root.badge-src != "": VerticalLayout {
+            alignment: center;
+            ConvBadge { src: root.badge-src; dst: root.badge-dst; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 5px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Text { text: root.title; font-size: 15px; font-weight: 700; color: Theme.text; overflow: elide; }
+                Text { text: root.extra; font-size: 13px; color: Theme.accent; vertical-alignment: center; overflow: elide; }
+            }
+            Text {
+                text: root.description;
+                font-size: 12px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                overflow: elide;
+                min-height: 34px;
+                preferred-height: 34px;
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Marco de los asistentes: título, lista de opciones con desplazamiento y botón inferior.
+component WizardFrame inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> action: "Siguiente";
+    in property <string> note: "Esta función aún no está implementada.";
+    in property <bool> usable;
+    callback next();
+    spacing: 16px;
+    PageHead { title: root.title; subtitle: root.subtitle; }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 14px;
+            alignment: start;
+            @children
+        }
+    }
+    HorizontalLayout {
+        height: 40px;
+        spacing: 12px;
+        Text {
+            text: root.note;
+            font-size: 12px;
+            color: Theme.text-dim;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            PrimaryButton {
+                width: 130px;
+                text: root.action;
+                usable: root.usable;
+                clicked => { root.next(); }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Clonar disco
+
+export component ClonePage inherits Rectangle {
+    in property <string> os-name;
+    callback notice(string, string);
+    property <int> choice: -1;
+
+    WizardFrame {
+        title: "Clonar";
+        subtitle: "Elige qué quieres copiar";
+        usable: root.choice >= 0;
+        next => { root.notice("Clonar", "Clonar discos y particiones todavía no está implementado en Partition Mann."); }
+
+        OptionCard {
+            icon: @image-url("icons/os-move.svg");
+            title: "Migrar el sistema operativo";
+            extra: root.os-name != "" ? "(" + root.os-name + ")" : "";
+            description: "Pasa Windows y tus programas a otro disco para poder arrancar desde él.";
+            checked: root.choice == 0;
+            clicked => { root.choice = 0; }
+        }
+        OptionCard {
+            icon: @image-url("icons/disk-to-disk.svg");
+            title: "Clonar el disco del sistema";
+            extra: root.os-name != "" ? "(" + root.os-name + ")" : "";
+            description: "Duplica entero el disco donde está instalado Windows en un disco nuevo.";
+            checked: root.choice == 1;
+            clicked => { root.choice = 1; }
+        }
+        OptionCard {
+            icon: @image-url("icons/disk-copy.svg");
+            title: "Clonar un disco de datos";
+            description: "Copia todo el contenido de un disco de datos a otro disco.";
+            checked: root.choice == 2;
+            clicked => { root.choice = 2; }
+        }
+        OptionCard {
+            icon: @image-url("icons/partition.svg");
+            title: "Clonar una partición";
+            description: "Copia una partición completa dentro de otra.";
+            checked: root.choice == 3;
+            clicked => { root.choice = 3; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Convertidor de disco
+
+export component ConvertPage inherits Rectangle {
+    callback notice(string, string);
+    property <int> choice: -1;
+
+    WizardFrame {
+        title: "Convertidor de disco";
+        subtitle: "Elige la conversión que necesitas";
+        usable: root.choice >= 0;
+        next => { root.notice("Convertidor de disco", "Las conversiones todavía no están implementadas en Partition Mann."); }
+
+        GridLayout {
+            spacing: 14px;
+            Row {
+                OptionCard {
+                    badge-src: "MBR";
+                    badge-dst: "GPT";
+                    title: "MBR → GPT";
+                    description: "Admite discos de más de 2 TB y muchas particiones; es el estilo que pide Windows 11.";
+                    checked: root.choice == 0;
+                    clicked => { root.choice = 0; }
+                }
+                OptionCard {
+                    badge-src: "GPT";
+                    badge-dst: "MBR";
+                    title: "GPT → MBR";
+                    description: "Estilo clásico, necesario para arrancar en equipos antiguos con BIOS.";
+                    checked: root.choice == 1;
+                    clicked => { root.choice = 1; }
+                }
+            }
+            Row {
+                OptionCard {
+                    badge-src: "Dinámico";
+                    badge-dst: "Básico";
+                    title: "Dinámico → Básico";
+                    description: "Devuelve el disco al esquema de particiones tradicional.";
+                    checked: root.choice == 2;
+                    clicked => { root.choice = 2; }
+                }
+                OptionCard {
+                    badge-src: "Básico";
+                    badge-dst: "Dinámico";
+                    title: "Básico → Dinámico";
+                    description: "Permite crear volúmenes que se reparten entre varios discos.";
+                    checked: root.choice == 3;
+                    clicked => { root.choice = 3; }
+                }
+            }
+            Row {
+                OptionCard {
+                    badge-src: "FAT";
+                    badge-dst: "NTFS";
+                    title: "FAT → NTFS";
+                    description: "Añade permisos, cifrado y soporte de archivos enormes, sin perder datos.";
+                    checked: root.choice == 4;
+                    clicked => { root.choice = 4; }
+                }
+                OptionCard {
+                    badge-src: "NTFS";
+                    badge-dst: "FAT";
+                    title: "NTFS → FAT";
+                    description: "Más compatible con dispositivos y equipos muy antiguos.";
+                    checked: root.choice == 5;
+                    clicked => { root.choice = 5; }
+                }
+            }
+            Row {
+                OptionCard {
+                    badge-src: "FAT";
+                    badge-dst: "exFAT";
+                    title: "FAT → exFAT";
+                    description: "Admite archivos grandes y se lee igual en Windows y en macOS.";
+                    checked: root.choice == 6;
+                    clicked => { root.choice = 6; }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Recuperar partición
+
+// Disco elegible con sus particiones dibujadas (sin reaccionar al ratón por separado).
+component DiskChoice inherits Rectangle {
+    in property <DiskItem> disk;
+    in property <bool> checked;
+    callback clicked();
+    height: 132px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.card-border;
+    background: root.checked ? Theme.accent-faint : (ta.has-hover ? Theme.card-hover : Theme.card);
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            RadioDot { checked: root.checked; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: 12px;
+            padding-bottom: 10px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                GlyphSlot { source: @image-url("icons/disk.svg"); size: 20px; tint: Theme.icon; }
+                Text { text: root.disk.title; font-size: 14px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Text { text: root.disk.subtitle; font-size: 12px; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                for p in root.disk.parts: PartCell { part: p; interactive: false; }
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component RecoverPage inherits Rectangle {
+    in property <[DiskItem]> disks;
+    callback notice(string, string);
+    property <int> choice: -1;
+
+    WizardFrame {
+        title: "Recuperar partición";
+        subtitle: "Elige el disco donde buscar particiones perdidas";
+        action: "Escanear";
+        usable: root.choice >= 0 && root.choice < root.disks.length;
+        next => { root.notice("Recuperar partición", "La búsqueda de particiones perdidas todavía no está implementada en Partition Mann."); }
+
+        for d[i] in root.disks: DiskChoice {
+            disk: d;
+            checked: root.choice == i;
+            clicked => { root.choice = i; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Medio de arranque
+
+export component BootPage inherits Rectangle {
+    callback notice(string, string);
+    property <int> choice: -1;
+
+    WizardFrame {
+        title: "Medio de arranque";
+        subtitle: "Elige cómo quieres preparar el entorno de rescate";
+        usable: root.choice >= 0;
+        next => { root.notice("Medio de arranque", "Crear medios de arranque todavía no está implementado en Partition Mann."); }
+
+        OptionCard {
+            icon: @image-url("icons/usb.svg");
+            title: "Crear un USB o DVD de arranque";
+            description: "Genera un medio con un Windows mínimo (WinPE) que inicia esta aplicación aunque el equipo no arranque.";
+            checked: root.choice == 0;
+            clicked => { root.choice = 0; }
+        }
+        OptionCard {
+            icon: @image-url("icons/boot-entry.svg");
+            title: "Añadir un arranque de rescate a este equipo";
+            description: "Agrega una opción al menú de inicio para entrar al entorno de rescate sin medio externo.";
+            checked: root.choice == 1;
+            clicked => { root.choice = 1; }
+        }
+        OptionCard {
+            icon: @image-url("icons/iso.svg");
+            title: "Grabar una imagen ISO";
+            description: "Copia un archivo ISO en una unidad USB o en una tarjeta SD.";
+            checked: root.choice == 2;
+            clicked => { root.choice = 2; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Limpiar
+
+// Medidor en arco de 270°: la parte rellena es la fracción de espacio libre.
+component Gauge inherits Rectangle {
+    in property <float> fraction;
+    in property <string> value-text;
+    in property <string> caption;
+    in property <color> tone: Theme.ok;
+    property <float> f: Math.min(Math.max(root.fraction, 0), 1);
+    property <angle> end-angle: 135deg + 270deg * root.f;
+    property <float> ex: 100 + 78 * Math.cos(root.end-angle);
+    property <float> ey: 100 + 78 * Math.sin(root.end-angle);
+    property <int> large: root.f > 0.6667 ? 1 : 0;
+    width: 200px;
+    height: 200px;
+
+    Path {
+        width: 200px;
+        height: 200px;
+        viewbox-width: 200;
+        viewbox-height: 200;
+        commands: "M 44.85 155.15 A 78 78 0 1 1 155.15 155.15";
+        stroke: Theme.track;
+        stroke-width: 14px;
+        stroke-line-cap: round;
+    }
+    if root.f > 0.004: Path {
+        width: 200px;
+        height: 200px;
+        viewbox-width: 200;
+        viewbox-height: 200;
+        commands: "M 44.85 155.15 A 78 78 0 \{root.large} 1 \{root.ex} \{root.ey}";
+        stroke: root.tone;
+        stroke-width: 14px;
+        stroke-line-cap: round;
+    }
+    Text {
+        x: 0px;
+        y: 70px;
+        width: 200px;
+        height: 44px;
+        text: root.value-text;
+        font-size: 34px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 0px;
+        y: 166px;
+        width: 200px;
+        height: 18px;
+        text: root.caption;
+        font-size: 12px;
+        color: Theme.text-dim;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component StatTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint: Theme.icon;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    background: Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        alignment: center;
+        // El icono va en su propio layout alineado: un hijo de ancho fijo limitaría el ancho máximo de la tarjeta.
+        HorizontalLayout { alignment: start; Glyph { source: root.icon; size: 30px; tint: root.tint; } }
+        Rectangle { height: 8px; }
+        Text { text: root.label; font-size: 12px; color: Theme.text-dim; overflow: elide; }
+        Text { text: root.value; font-size: 20px; font-weight: 700; color: Theme.text; overflow: elide; }
+    }
+}
+
+component ActionRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> description;
+    in property <string> action;
+    callback clicked();
+    height: 84px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    background: Theme.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        spacing: 14px;
+        GlyphSlot { source: root.icon; size: 34px; tint: Theme.icon; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text { text: root.title; font-size: 14px; font-weight: 700; color: Theme.text; overflow: elide; }
+            Text {
+                text: root.description;
+                font-size: 12px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                overflow: elide;
+                min-height: 32px;
+                preferred-height: 32px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button { text: root.action; clicked => { root.clicked(); } }
+        }
+    }
+}
+
+export component CleanPage inherits Rectangle {
+    in property <string> sys-name: "C:";
+    in property <string> sys-total: "-";
+    in property <string> sys-free: "-";
+    in property <string> sys-used: "-";
+    in property <float> sys-free-frac: 0;
+    in property <bool> sys-known: false;
+    callback notice(string, string);
+
+    ScrollView {
+        VerticalLayout {
+            spacing: 16px;
+            alignment: start;
+            PageHead {
+                title: "Limpieza de espacio";
+                subtitle: "Revisa qué ocupa espacio en la unidad del sistema. Las acciones aún no están implementadas.";
+            }
+            Rectangle {
+                height: 200px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Rectangle {
+                        horizontal-stretch: 2;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        background: Theme.card;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        Gauge {
+                            x: (parent.width - self.width) / 2;
+                            y: 0px;
+                            fraction: root.sys-free-frac;
+                            value-text: root.sys-known ? "\{Math.round(root.sys-free-frac * 100)} %" : "-";
+                            caption: "Espacio libre en \{root.sys-name}";
+                            tone: root.sys-free-frac >= 0.3 ? Theme.ok : (root.sys-free-frac >= 0.15 ? Theme.warn : Theme.danger);
+                        }
+                    }
+                    StatTile { icon: @image-url("icons/disk.svg"); label: "Tamaño de \{root.sys-name}"; value: root.sys-total; tint: Theme.icon; }
+                    StatTile { icon: @image-url("icons/pie.svg"); label: "Libre"; value: root.sys-free; tint: Theme.ok; }
+                    StatTile { icon: @image-url("icons/database.svg"); label: "Usado"; value: root.sys-used; tint: Theme.warn; }
+                }
+            }
+            GridLayout {
+                spacing: 14px;
+                Row {
+                    ActionRow {
+                        icon: @image-url("icons/pie.svg");
+                        title: "Análisis de espacio";
+                        description: "Descubre qué carpetas ocupan más sitio.";
+                        action: "Analizar";
+                        clicked => { root.notice("Análisis de espacio", "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ActionRow {
+                        icon: @image-url("icons/file.svg");
+                        title: "Archivos temporales";
+                        description: "Busca restos y cachés que se pueden borrar.";
+                        action: "Escanear";
+                        clicked => { root.notice("Archivos temporales", "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+                Row {
+                    ActionRow {
+                        icon: @image-url("icons/apps.svg");
+                        title: "Aplicaciones";
+                        description: "Desinstala programas que ya no usas.";
+                        action: "Desinstalar";
+                        clicked => { root.notice("Aplicaciones", "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ActionRow {
+                        icon: @image-url("icons/move.svg");
+                        title: "Mover aplicaciones y datos";
+                        description: "Traslada carpetas pesadas de \{root.sys-name} a otra partición.";
+                        action: "Migrar";
+                        clicked => { root.notice("Mover aplicaciones y datos", "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Herramientas integradas
+
+component ToolCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> description;
+    callback picked(string);
+    height: 92px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    background: ta.has-hover ? Theme.card-hover : Theme.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+        GlyphSlot { source: root.icon; size: 34px; tint: Theme.icon; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 5px;
+            Text { text: root.title; font-size: 14px; font-weight: 700; color: Theme.text; overflow: elide; }
+            Text {
+                text: root.description;
+                font-size: 12px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                overflow: elide;
+                min-height: 34px;
+                preferred-height: 34px;
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.picked(root.title); } }
+}
+
+export component ToolsPage inherits Rectangle {
+    callback notice(string, string);
+
+    ScrollView {
+        VerticalLayout {
+            spacing: 14px;
+            alignment: start;
+            PageHead {
+                title: "Herramientas integradas";
+                subtitle: "Utilidades para mantener discos y sistema. Aún no están implementadas.";
+            }
+            SectionLabel { text: "Utilidades de disco"; }
+            GridLayout {
+                spacing: 14px;
+                Row {
+                    ToolCard {
+                        icon: @image-url("icons/scan.svg");
+                        title: "Buscar sectores defectuosos";
+                        description: "Recorre la superficie del disco y avisa de las zonas ilegibles.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ToolCard {
+                        icon: @image-url("icons/doc.svg");
+                        title: "Reconstruir el MBR";
+                        description: "Repara el sector de arranque cuando el equipo no inicia.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+                Row {
+                    ToolCard {
+                        icon: @image-url("icons/shield.svg");
+                        title: "Protección contra escritura";
+                        description: "Activa o quita el modo de solo lectura de un disco.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ToolCard {
+                        icon: @image-url("icons/format.svg");
+                        title: "Formateo de bajo nivel";
+                        description: "Borra un disco por completo y rehace su superficie.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+                Row {
+                    ToolCard {
+                        icon: @image-url("icons/align.svg");
+                        title: "Alineación 4K";
+                        description: "Comprueba que las particiones estén alineadas con los sectores del disco.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ToolCard {
+                        icon: @image-url("icons/file-check.svg");
+                        title: "Comprobar el sistema de archivos";
+                        description: "Busca errores en un volumen e intenta repararlos.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+            }
+            Rectangle { height: 4px; }
+            SectionLabel { text: "Utilidades del sistema"; }
+            GridLayout {
+                spacing: 14px;
+                Row {
+                    ToolCard {
+                        icon: @image-url("icons/wrench.svg");
+                        title: "Reparar el arranque de Windows";
+                        description: "Soluciona los fallos de inicio más habituales.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                    ToolCard {
+                        icon: @image-url("icons/key.svg");
+                        title: "Restablecer la contraseña de Windows";
+                        description: "Prepara un USB para recuperar el acceso a una cuenta local.";
+                        picked(t) => { root.notice(t, "Esta herramienta todavía no está implementada en Partition Mann."); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Bienvenida
+
+component DiagTile inherits Rectangle {
+    in property <DiagItem> item;
+    callback clicked();
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.card-hover : transparent;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Glyph {
+                source: root.item.ok ? @image-url("icons/ok-circle.svg") : @image-url("icons/warn.svg");
+                size: 32px;
+                tint: root.item.ok ? Theme.ok : Theme.warn;
+            }
+        }
+        Text {
+            text: root.item.title;
+            font-size: 12px;
+            color: root.item.ok ? Theme.text : Theme.warn;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            min-height: 34px;
+            preferred-height: 34px;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component ShortcutCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> description;
+    callback clicked();
+    height: 124px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    background: ta.has-hover ? Theme.card-hover : Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout { alignment: start; Glyph { source: root.icon; size: 26px; tint: Theme.accent; } }
+        Text { text: root.title; font-size: 14px; font-weight: 700; color: Theme.text; overflow: elide; }
+        Text {
+            text: root.description;
+            font-size: 12px;
+            color: Theme.text-dim;
+            wrap: word-wrap;
+            overflow: elide;
+            min-height: 32px;
+            preferred-height: 32px;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component HomePage inherits Rectangle {
+    in property <[DiagItem]> diag;
+    in property <int> alerts: 0;
+    callback goto(int);
+    callback notice(string, string);
+
+    ScrollView {
+        VerticalLayout {
+            spacing: 16px;
+            alignment: start;
+            PageHead {
+                title: "Bienvenido";
+                subtitle: "Estado de tus discos y accesos rápidos";
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                SectionLabel { text: "Diagnóstico"; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 110px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: root.alerts > 0 ? Theme.warn-soft : Theme.ok-soft;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.alerts == 0 ? "Todo en orden" : (root.alerts == 1 ? "1 alerta" : "\{root.alerts} alertas");
+                            color: root.alerts > 0 ? Theme.warn : Theme.ok;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 118px;
+                background: Theme.card;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                HorizontalLayout {
+                    padding: 8px;
+                    for d in root.diag: DiagTile {
+                        item: d;
+                        clicked => { root.notice(d.title, d.detail); }
+                    }
+                }
+            }
+            Text { text: "Pulsa un elemento para ver el detalle."; font-size: 12px; color: Theme.text-dim; }
+            Rectangle { height: 4px; }
+            SectionLabel { text: "Accesos rápidos"; }
+            HorizontalLayout {
+                spacing: 14px;
+                ShortcutCard {
+                    icon: @image-url("icons/partition.svg");
+                    title: "Crear y ajustar particiones";
+                    description: "Reparte el espacio libre de un disco en volúmenes nuevos.";
+                    clicked => { root.goto(0); }
+                }
+                ShortcutCard {
+                    icon: @image-url("icons/os-move.svg");
+                    title: "Copiar Windows a otro disco";
+                    description: "Migra el sistema a un disco más rápido o más grande.";
+                    clicked => { root.goto(1); }
+                }
+                ShortcutCard {
+                    icon: @image-url("icons/convert.svg");
+                    title: "Cambiar el estilo de partición";
+                    description: "Pasa un disco de MBR a GPT, o al revés.";
+                    clicked => { root.goto(2); }
+                }
+                ShortcutCard {
+                    icon: @image-url("icons/clean.svg");
+                    title: "Liberar espacio";
+                    description: "Mira cuánto queda libre y qué ocupa más.";
+                    clicked => { root.goto(5); }
+                }
+            }
+        }
+    }
+}

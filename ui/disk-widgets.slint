@@ -1,0 +1,148 @@
+import { Theme } from "theme.slint";
+import { Row, DiskItem } from "types.slint";
+import { GlyphSlot } from "components.slint";
+
+// Partición dentro de la tarjeta de un disco: barra de uso, nombre y tamaño.
+export component PartCell inherits Rectangle {
+    in property <Row> part;
+    in property <bool> selected;
+    // Falso cuando la tarjeta que la contiene es la que reacciona al ratón (p. ej. al elegir un disco).
+    in property <bool> interactive: true;
+    // Celdas más estrechas, para las tiras con muchas particiones (diálogo de particiones nuevas).
+    in property <bool> compact: false;
+    callback clicked();
+    horizontal-stretch: root.part.weight * 100;
+    preferred-width: 0px;
+    min-width: root.compact ? (root.part.tone == 2 ? 36px : 60px) : 78px;
+    // Las particiones que ya existen y no se tocan se ven apagadas.
+    opacity: root.part.locked ? 0.55 : 1;
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: root.selected ? Theme.accent : transparent;
+    background: root.interactive && !root.selected && ta.has-hover ? Theme.btn-hover : transparent;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 7px;
+        alignment: start;
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: root.part.tone == 2 ? transparent : Theme.track;
+            clip: true;
+            if root.part.tone == 2: Image {
+                source: @image-url("icons/checker.svg");
+                width: parent.width;
+                height: parent.height;
+                image-fit: preserve;
+                horizontal-tiling: repeat;
+                vertical-tiling: repeat;
+            }
+            if root.part.tone != 2: Rectangle {
+                x: 0px;
+                width: parent.width * root.part.used-frac;
+                height: parent.height;
+                border-radius: 4px;
+                background: root.part.tone == 1 ? Theme.bar-logical : Theme.bar-primary;
+            }
+        }
+        Text {
+            text: root.part.title;
+            font-size: 13px;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.part.total;
+            font-size: 12px;
+            color: Theme.text-dim;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.interactive;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Tarjeta de un disco con todas sus particiones.
+export component DiskCard inherits Rectangle {
+    in property <DiskItem> disk;
+    in property <int> selected;
+    in property <bool> disk-selected: false;
+    callback pick(int);
+    callback pick-disk();
+    background: Theme.card;
+    border-width: root.disk-selected ? 2px : 1px;
+    border-color: root.disk-selected ? Theme.accent : Theme.card-border;
+    border-radius: 8px;
+
+    VerticalLayout {
+        padding-top: 14px;
+        padding-bottom: 12px;
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        // Cabecera: al pulsarla se elige el disco entero.
+        Rectangle {
+            height: 26px;
+            border-radius: 5px;
+            background: head.has-hover && !root.disk-selected ? Theme.btn-hover : transparent;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                GlyphSlot { source: @image-url("icons/disk.svg"); size: 22px; tint: Theme.icon; }
+                Text {
+                    text: root.disk.title;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.disk.subtitle;
+                    font-size: 12px;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            head := TouchArea { clicked => { root.pick-disk(); } }
+        }
+        HorizontalLayout {
+            padding-left: 22px;
+            spacing: 14px;
+            for p in root.disk.parts: PartCell {
+                part: p;
+                selected: root.selected == p.id;
+                clicked => { root.pick(p.id); }
+            }
+        }
+    }
+}
+
+export component LegendItem inherits HorizontalLayout {
+    in property <color> swatch;
+    in property <string> text;
+    in property <bool> checkered: false;
+    spacing: 7px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+            background: root.checkered ? transparent : root.swatch;
+            clip: true;
+            if root.checkered: Image {
+                source: @image-url("icons/checker.svg");
+                width: parent.width;
+                height: parent.height;
+                image-fit: preserve;
+                horizontal-tiling: repeat;
+                vertical-tiling: repeat;
+            }
+        }
+    }
+    Text { text: root.text; font-size: 12px; color: Theme.text-dim; vertical-alignment: center; }
+}

@@ -34,6 +34,9 @@ struct State {
     selected_disk: Option<u32>,
     /// The split-disk / create-partition dialog ("Dividir disco" / "Crear partición"), when open.
     plan: Option<PlanSession>,
+    /// Counts the scans taken as the new truth (refresh, end of an apply). The change watcher drops what it
+    /// read if this moved while it was reading, so a slow check cannot flag a change the app already knows.
+    scan_gen: u64,
     pending: Vec<QueuedOp>,
     undone: Vec<QueuedOp>,
     /// `--simulate`: everything is validated against the real disks but no write is executed.
@@ -41,6 +44,11 @@ struct State {
 }
 
 impl State {
+    fn set_scan(&mut self, scan: Scan) {
+        self.scan = Some(scan);
+        self.scan_gen += 1;
+    }
+
     fn item(&self, id: i32) -> Option<(&Disk, &Item)> {
         let (di, ii) = (*self.index.get(usize::try_from(id).ok()?)?)?;
         let disk = self.view.scan.disks.get(di)?;
@@ -636,6 +644,7 @@ fn edit_plan(ui: &MainWindow, shared: &Shared, change: impl FnOnce(&mut PlanSess
 // ---------------------------------------------------------------- actions
 
 fn start_refresh(ui: &MainWindow, shared: &Shared) {
+    ui.set_disks_changed(false);
     ui.set_busy(true);
     ui.set_busy_text("Leyendo discos…".into());
     let weak = ui.as_weak();
@@ -646,7 +655,7 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
             let mut st = lock(&shared);
             match scan {
                 Ok(s) => {
-                    st.scan = Some(s);
+                    st.set_scan(s);
                     ui.set_status("".into());
                 }
                 Err(e) => ui.set_status(format!("Error al leer los discos: {e}").into()),
@@ -898,9 +907,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let mut st = lock(&shared);
                     if let Ok(s) = scan {
-                        st.scan = Some(s);
+                        st.set_scan(s);
                     }
                     sync(&ui, &mut st);
+                    ui.set_disks_changed(false);
                     ui.set_busy(false);
                     match outcome {
                         Ok(n) if dry_run => ui.set_status(format!("Simulación: {n} operación(es) comprobadas, no se escribió nada.").into()),
@@ -1060,7 +1070,47 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     start_refresh(&ui, &shared);
+    watch_disks(ui.as_weak(), shared.clone());
     ui.run()
+}
+
+/// How often the disks are read again to find out whether something outside the app changed them.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Reads the disks every `WATCH_EVERY` (read-only) and, when their layout differs from what the window is
+/// showing, raises the "disks changed" notice. It never refreshes by itself: the user may be in the middle of
+/// planning, and the refresh can drop queued tasks that no longer fit.
+fn watch_disks(weak: slint::Weak<MainWindow>, shared: Shared) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(WATCH_EVERY);
+            // Nothing to compare with yet, an operation running, or the notice already up: skip this round.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let shared2 = shared.clone();
+            let asked = weak.upgrade_in_event_loop(move |ui| {
+                let gen_known = {
+                    let st = lock(&shared2);
+                    st.scan.as_ref().map(|s| (st.scan_gen, s.fingerprint()))
+                };
+                let skip = ui.get_busy() || ui.get_disks_changed();
+                let _ = tx.send(if skip { None } else { gen_known });
+            });
+            if asked.is_err() {
+                return; // the window is gone
+            }
+            let Ok(Some((generation, known))) = rx.recv() else { continue };
+            let Ok(now) = disks::scan() else { continue };
+            if now.fingerprint() == known {
+                continue;
+            }
+            let shared = shared.clone();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if lock(&shared).scan_gen == generation && !ui.get_busy() {
+                    ui.set_disks_changed(true);
+                }
+            });
+        }
+    });
 }
 
 #[cfg(test)]

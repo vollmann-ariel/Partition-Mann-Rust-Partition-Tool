@@ -89,6 +89,27 @@ pub struct Scan {
     pub disks: Vec<Disk>,
 }
 
+impl Scan {
+    /// A text that changes when the layout of the disks changes: disks that appear or go away, partitions
+    /// that are created, deleted, resized, relabelled, re-lettered or reformatted, a disk that goes offline.
+    /// Free space is left out on purpose: it changes with every file written and is no change of layout.
+    pub fn fingerprint(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        for d in &self.disks {
+            let _ = write!(out, "D{}|{}|{}|{}|{}|{}|{};", d.number, d.name, d.serial, d.size, d.style, d.offline, d.read_only);
+            for i in &d.items {
+                let _ = write!(
+                    out,
+                    "P{:?}|{}|{}|{:?}|{}|{}|{:?}|{}{}{}{};",
+                    i.number, i.offset, i.size, i.letter, i.label, i.fs, i.kind, i.is_boot, i.is_system, i.is_active, i.is_hidden
+                );
+            }
+        }
+        out
+    }
+}
+
 // ---------------------------------------------------------------- PowerShell
 
 fn base64(data: &[u8]) -> String {
@@ -393,7 +414,7 @@ pub fn fmt_bytes(b: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_bytes, run_powershell, unallocated, with_gaps, Item, Kind, MIB};
+    use super::{fmt_bytes, run_powershell, unallocated, with_gaps, Disk, Item, Kind, Scan, MIB};
 
     fn part(kind: Kind, offset: u64, size: u64) -> Item {
         Item {
@@ -410,6 +431,45 @@ mod tests {
             is_active: false,
             is_hidden: false,
         }
+    }
+
+    fn scan_of(items: Vec<Item>) -> Scan {
+        let disk = Disk {
+            number: 0,
+            name: "Test disk".into(),
+            size: 100 * 1024 * MIB,
+            style: "GPT".into(),
+            bus: "SATA".into(),
+            serial: "X".into(),
+            is_system: false,
+            offline: false,
+            read_only: false,
+            health: String::new(),
+            items,
+        };
+        Scan { disks: vec![disk], ..Scan::default() }
+    }
+
+    #[test]
+    fn the_fingerprint_notices_layout_changes_but_not_free_space() {
+        let base = scan_of(vec![part(Kind::Data, 10 * MIB, 50 * MIB)]);
+        let mut fuller = base.clone();
+        fuller.disks[0].items[0].free = Some(7 * MIB);
+        assert_eq!(base.fingerprint(), fuller.fingerprint(), "file writes are no change of layout");
+
+        let mut lettered = base.clone();
+        lettered.disks[0].items[0].letter = Some('X');
+        let mut relabelled = base.clone();
+        relabelled.disks[0].items[0].label = "New".into();
+        let mut resized = base.clone();
+        resized.disks[0].items[0].size += MIB;
+        let mut offline = base.clone();
+        offline.disks[0].offline = true;
+        let emptied = scan_of(vec![]);
+        for (what, other) in [("letter", lettered), ("label", relabelled), ("size", resized), ("offline", offline), ("deleted", emptied)] {
+            assert_ne!(base.fingerprint(), other.fingerprint(), "{what} must be noticed");
+        }
+        assert_ne!(base.fingerprint(), Scan::default().fingerprint(), "a disk that disappears must be noticed");
     }
 
     #[test]

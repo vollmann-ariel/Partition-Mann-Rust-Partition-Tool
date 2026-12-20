@@ -21,6 +21,10 @@ A personal-use disk partition manager for Windows, written in Rust with a [Slint
 
 The interface language is Spanish.
 
+While it is open the app re-reads the disks every 15 seconds (read-only) and shows a notice with an
+"Actualizar" button when their layout changed outside it (a partition created, deleted, relabelled,
+re-lettered, a disk added or removed). It never refreshes on its own, so a plan in progress is not lost.
+
 ![Split disk dialog](docs/images/split-disk.png)
 
 ## Known limitations

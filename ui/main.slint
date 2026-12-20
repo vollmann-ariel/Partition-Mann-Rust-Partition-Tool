@@ -92,6 +92,8 @@ export component MainWindow inherits Window {
     in property <bool> legend-logical: false;
     in property <bool> legend-free: false;
     in property <bool> legend-pending: false;
+    // The watcher saw the disks change outside the app since the last read.
+    in-out property <bool> disks-changed: false;
     in property <bool> apply-needs-word: false;
     in property <string> apply-word: "";
     in property <string> apply-warning: "";
@@ -262,6 +264,36 @@ export component MainWindow inherits Window {
                             font-size: 12px;
                             color: Theme.text;
                             overflow: elide;
+                        }
+                    }
+
+                    // The disks changed outside the app: ask for a new read (never done on its own).
+                    if root.disks-changed && root.section == 0: Rectangle {
+                        height: 40px;
+                        background: Theme.warning-bg;
+                        border-radius: 6px;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 14px;
+                            Text {
+                                text: root.pending.length > 0
+                                    ? "Los discos cambiaron fuera de la aplicación. Al actualizar se descartarán las tareas que ya no sean válidas."
+                                    : "Los discos cambiaron fuera de la aplicación. Actualiza para ver el estado actual.";
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: Theme.warning-text;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                horizontal-stretch: 0;
+                                text: "Actualizar";
+                                enabled: !root.busy;
+                                clicked => { root.refresh(); }
+                            }
                         }
                     }
 

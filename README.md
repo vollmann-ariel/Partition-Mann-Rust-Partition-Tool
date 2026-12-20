@@ -3,7 +3,7 @@
 A personal-use disk partition manager for Windows, written in Rust with a [Slint](https://slint.dev) interface.
 
 > **Use at your own risk.** This is a hobby project. It reads your real disks and, when you apply
-> queued changes, writes to them (create partitions, format, change a label or a drive letter).
+> queued changes, writes to them (create, format and delete partitions, change a label or a drive letter).
 > Back up your data first. There is no warranty of any kind. The project is independent and is
 > not affiliated with, or endorsed by, any commercial partition-management software.
 
@@ -15,8 +15,9 @@ A personal-use disk partition manager for Windows, written in Rust with a [Slint
 | --- | --- |
 | Disk and partition map, per-partition details, health and Windows 11 readiness summary | Real (read-only) |
 | **Split disk / Create partition** (size, free space before and after, primary or logical layout, file system, label, drive letter, cluster size, MBR or GPT for an empty or uninitialized disk) | Real (primary partitions only; logical partitions are shown in the planner but refused when applying) |
-| **Format**, **change label**, **change drive letter** | Real |
-| Resize / move, merge, delete, clean disk, clone / migrate, convert MBR ⇄ GPT, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
+| **Format**, **change label**, **change drive letter**, **delete partition** | Real (deleting is refused for the disk that holds Windows, for system / boot partitions, for the Windows drive and for the drive the app runs from; logical partitions of an MBR disk cannot be deleted yet) |
+| **Stacked changes**: everything you queue is drawn on the disk map right away (pending partitions are marked in amber), and the next change is planned on that result, so you can create, label, format, re-letter and delete one on top of the other and apply the whole list in one go | Real |
+| Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
 
 The interface language is Spanish.
 
@@ -24,11 +25,15 @@ The interface language is Spanish.
 
 ## Known limitations
 
-- The interface is Spanish only (texts and the `FORMATEAR` confirmation word are fixed in the code),
+- The interface is Spanish only (texts and the `FORMATEAR` / `BORRAR` confirmation words are fixed in the code),
   and sizes are shown with a decimal comma. Reading disks and writing changes do not depend on the
   Windows display language or regional settings, but this has only been run on Windows 11 in
   Spanish. The confirmation word has to be typed with Latin letters.
-- Only primary partitions can be created. Logical partitions in an MBR layout are refused when applying.
+- Only primary partitions can be created. Logical partitions in an MBR layout are refused when applying,
+  and they cannot be deleted yet (the extended partition that holds them would have to be handled too).
+- Deleting is not offered on the disk that holds Windows at all, not even for its data partitions.
+- Applying stops at the first operation that fails; the ones after it are not run and the queue is
+  emptied, so what is left has to be queued again.
 - The partition style (MBR / GPT) can only be changed on a disk with no partitions. When an empty disk
   is converted to GPT, Windows adds a 16 MB reserved partition at the start, so the planner keeps the
   first 16 MiB free on empty disks that are not GPT yet.
@@ -41,21 +46,26 @@ The interface language is Spanish.
 The app is deliberately conservative, because a mistake here destroys data.
 
 - **Nothing is written when you click.** Every change goes into a queue (the toolbar shows
-  "Aplicar (n)"). Applying asks you to type a confirmation word (`FORMATEAR`) for anything that
-  erases data.
-- **Protected targets.** The disk that holds Windows and offline or read-only disks are refused
-  for every operation. Formatting, relabeling or re-lettering is also refused on boot/system
-  volumes and on the drive the app itself is running from. Creating partitions only ever uses
-  unallocated space.
-- **Re-verified right before writing.** Each queued operation is checked again against a fresh scan
-  of the machine: disk name, serial number and size; partition number, size and drive letter; that
-  the target space is still free and the drive letters are still available. If anything changed,
-  nothing is applied.
+  "Aplicar (n)") and only changes the preview drawn on the map. Applying asks you to type a
+  confirmation word for anything that erases data: `FORMATEAR` when the queue formats or creates,
+  `BORRAR` when it deletes a partition.
+- **Protected targets.** Offline or read-only disks are refused for every operation. Creating or
+  deleting partitions is also refused on the disk that holds Windows. Formatting, relabeling,
+  re-lettering and deleting are refused on boot/system partitions, on the Windows drive and on the
+  drive the app itself is running from. Creating partitions only ever uses unallocated space.
+- **Checked twice before writing.** First the whole queue is checked, in order, against the state
+  each operation will find (an operation may point at a partition that an earlier one creates).
+  Then each operation is checked again against a fresh scan of the machine right before it runs:
+  disk name, serial number and size; the partition's start, size, drive letter and type; that the
+  target space is still free and the drive letters are still available. If anything does not fit,
+  nothing is written (first check) or the queue stops there (second check).
 - **Verified afterwards.** After running, the disks are scanned again and the result is compared
   with what was asked. Windows sometimes ignores a value without an error (for example, an exFAT
   label longer than 11 characters ends up empty), and that is reported as a failure.
-- **No destructive commands in the app.** It never deletes a partition and never wipes a disk. A
-  unit test fails if the creation script contains `Clear-Disk`, `Remove-Partition`, `diskpart`, etc.
+- **No wiping.** The app never cleans a disk. `Remove-Partition` appears in exactly one script, which
+  repeats the disk and partition checks on its own account and removes one partition found by its
+  position, size and letter. Unit tests fail if any other script contains `Clear-Disk`,
+  `Remove-Partition`, `diskpart`, etc.
 - **No injection.** Values typed by the user travel in environment variables, never inside the
   PowerShell text.
 - **Simulation mode.** `--simulate` runs the whole flow, including the checks against the real
@@ -67,7 +77,8 @@ offers a "restart as administrator" button.
 ## How it talks to Windows
 
 Plain Windows PowerShell 5.1 storage cmdlets (`Get-Disk`, `Get-Partition`, `Get-Volume`,
-`Initialize-Disk`, `Set-Disk`, `New-Partition`, `Format-Volume`, `Set-Volume`, `Set-Partition`),
+`Initialize-Disk`, `Set-Disk`, `New-Partition`, `Format-Volume`, `Set-Volume`, `Set-Partition`,
+`Remove-Partition`),
 started with `-EncodedCommand`. There are no third-party drivers or native disk code.
 
 ## Build and run
@@ -90,12 +101,25 @@ cargo test
 The regular suite covers the planner, the validation rules and the verification of every operation.
 A few tests start PowerShell but none touches a disk.
 
-There is also one test that **writes to a real disk**. It is ignored by default and refuses to
-start unless you point it at an *empty* disk, identified by number, model name and serial number,
-and run it elevated. It creates partitions with three file systems (NTFS, FAT32 and exFAT, with and
-without a drive letter), changes label, letter and file system on them, converts the empty disk to
-MBR and back to GPT while creating partitions, and then removes only what it created (including the
-reserved partition Windows adds when converting to GPT), leaving the disk as it found it.
+There are also three tests that **write to a real disk**. They are ignored by default and refuse to
+start unless you point them at a disk identified by number, model name and serial number, and run
+them elevated.
+
+- `real_disk_stacked_changes_and_delete` works inside one free gap of a GPT disk, which may hold other
+  partitions (they are never targeted, and the test fails if they changed). It queues changes the way
+  the window does, each one planned on the preview of the previous ones (create three partitions,
+  relabel one, change another one's letter, reformat, delete one in the middle, create again in the
+  space that frees up with the letter that frees up, delete one without a letter), applies the whole
+  queue with the same function as the Apply button, compares what the preview predicted with what
+  Windows left, deletes what it created and checks that the disk is as it was.
+- `real_disk_delete_named_partition` deletes one partition you name (by start position and drive
+  letter, through the same function as the Apply button), and only if it is the only partition on the
+  disk.
+- `real_disk_create_format_and_cleanup` needs an *empty* disk. It creates partitions with three file
+  systems (NTFS, FAT32 and exFAT, with and without a drive letter), changes label, letter and file
+  system on them, converts the empty disk to MBR and back to GPT while creating partitions, and then
+  removes only what it created (including the reserved partition Windows adds when converting to
+  GPT), leaving the disk as it found it.
 
 ```powershell
 $env:PM_REAL_DISK        = '<disk number>'
@@ -104,7 +128,7 @@ $env:PM_REAL_DISK_SERIAL = '<serial number exactly as Get-Disk shows it>'
 cargo test real_disk -- --ignored --nocapture --test-threads=1
 ```
 
-Only run it on a disk with nothing you care about.
+Only run them on a disk whose free space you do not mind losing.
 
 ## Project layout
 
@@ -113,9 +137,11 @@ Only run it on a disk with nothing you care about.
 | `src/main.rs` | Application state, wiring between the interface and the logic |
 | `src/disks.rs`, `src/scan.ps1` | Reads disks, partitions and volumes; runs PowerShell |
 | `src/plan.rs` | Model of the split / create dialog: layout, limits, validation |
-| `src/ops.rs` | Real operations with their guards and post-checks |
+| `src/ops.rs` | Real operations (create, format, label, letter, delete) with their guards and post-checks |
+| `src/preview.rs` | Projects the queue onto a copy of the scan: what the disks will look like once it has run |
+| `src/apply.rs` | Applies the queue (whole-queue check, then one operation at a time); shared by the Apply button and the real-disk test |
 | `src/diag.rs` | Read-only diagnostics shown on the home page |
-| `src/real_disk_test.rs` | The ignored real-disk test |
+| `src/real_disk_test.rs` | The ignored real-disk tests |
 | `ui/*.slint` | Interface; `ui/icons/*.svg` are original icons |
 | `docs/` | Screenshots (`docs/images`) and notes for the coding-agent workflow used in this repository |
 

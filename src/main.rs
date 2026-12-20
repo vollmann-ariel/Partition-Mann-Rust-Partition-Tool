@@ -1,15 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apply;
 mod diag;
 mod disks;
 mod ops;
 mod plan;
+mod preview;
 #[cfg(test)]
 mod real_disk_test;
 
 use disks::{fmt_bytes, Disk, Item, Kind, Scan};
 use ops::{OpKind, QueuedOp};
 use plan::{PartType, Seg, Style};
+use preview::Preview;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -18,8 +21,12 @@ slint::include_modules!();
 /// Application state, shared between the UI and the worker threads.
 #[derive(Default)]
 struct State {
+    /// The disks as Windows reported them the last time they were read.
     scan: Option<Scan>,
-    /// For each table row: (disk index, item index). `None` on the disk headers.
+    /// What they will look like once `pending` has been applied. The window draws this, and every new
+    /// operation is planned on it, so the changes pile up one on top of the other.
+    view: Preview,
+    /// For each table row: (disk index, item index) in `view`. `None` on the disk headers.
     index: Vec<Option<(usize, usize)>>,
     /// Selected partition: (disk number, offset). Survives refreshes.
     selected: Option<(u32, u64)>,
@@ -36,12 +43,12 @@ struct State {
 impl State {
     fn item(&self, id: i32) -> Option<(&Disk, &Item)> {
         let (di, ii) = (*self.index.get(usize::try_from(id).ok()?)?)?;
-        let disk = self.scan.as_ref()?.disks.get(di)?;
+        let disk = self.view.scan.disks.get(di)?;
         Some((disk, disk.items.get(ii)?))
     }
 
     fn row_of(&self, key: (u32, u64)) -> Option<i32> {
-        let scan = self.scan.as_ref()?;
+        let scan = &self.view.scan;
         self.index.iter().position(|e| match e {
             Some((di, ii)) => {
                 let d = &scan.disks[*di];
@@ -49,6 +56,53 @@ impl State {
             }
             None => false,
         }).map(|p| p as i32)
+    }
+
+    /// Recomputes the preview from the disks and the queue. If the queue no longer fits the disks (they
+    /// changed after it was queued), the operations from the first one that does not fit are dropped and
+    /// the reason is returned.
+    fn refresh_view(&mut self) -> Option<String> {
+        let Some(real) = self.scan.as_ref() else {
+            self.view = Preview::default();
+            return None;
+        };
+        let (view, fit, why) = preview::project(real, &self.pending);
+        self.view = view;
+        let dropped = self.pending.len() - fit;
+        if dropped == 0 {
+            return None;
+        }
+        self.pending.truncate(fit);
+        self.undone.clear();
+        Some(format!(
+            "Se descartaron {dropped} operación(es) pendiente(s) porque ya no encajan con el estado de los discos: {}",
+            why.unwrap_or_default()
+        ))
+    }
+
+    /// If the selected partition is not in the preview any more (it was deleted, or the operation that made
+    /// it was undone), selects whatever is at that position now, usually the free space left in its place.
+    fn settle_selection(&mut self) {
+        let Some((disk, offset)) = self.selected else { return };
+        let found = self
+            .view
+            .scan
+            .disks
+            .iter()
+            .find(|d| d.number == disk)
+            .and_then(|d| d.items.iter().find(|i| i.offset <= offset && offset < i.offset + i.size));
+        self.selected = found.map(|i| (disk, i.offset));
+    }
+
+    /// Everything that follows from the disks and the queue, except pushing it to the window: the preview,
+    /// the rows and cards it is drawn as, and the selection. Also returns the notice, if the queue had to
+    /// be trimmed.
+    fn recompute(&mut self) -> (Option<String>, Models) {
+        let notice = self.refresh_view();
+        let models = build_models(&self.view);
+        self.index.clone_from(&models.2);
+        self.settle_selection();
+        (notice, models)
     }
 }
 
@@ -85,23 +139,13 @@ fn tone(k: Kind) -> i32 {
     }
 }
 
-/// Short partition name: "D: Backup(NTFS)", "(EFI)", "(Sin asignar)".
-fn item_title(it: &Item) -> String {
-    match (it.kind, it.letter) {
-        (Kind::Unallocated, _) => "(Sin asignar)".into(),
-        (_, Some(l)) => format!("{l}: {}({})", it.label, it.fs),
-        (Kind::Efi, None) => "(EFI)".into(),
-        (Kind::Msr, None) => "(Reservada)".into(),
-        (Kind::Recovery, None) => "(Recuperación)".into(),
-        (_, None) => format!("*: ({})", it.fs),
-    }
-}
-
-/// Title of the operations panel: "Unidad (C:)".
-fn sel_title(disk: &Disk, it: &Item) -> String {
+/// Title of the operations panel: "Unidad (C:)". A partition the queue is going to create has no real
+/// number yet, so it is not given one.
+fn sel_title(disk: &Disk, it: &Item, pending: bool) -> String {
     match (it.kind, it.letter, it.number) {
         (Kind::Unallocated, _, _) => "Espacio sin asignar".into(),
         (_, Some(l), _) => format!("Unidad ({l}:)"),
+        (_, None, Some(_)) if pending => format!("Partición nueva (Disco {})", disk.number),
         (_, None, Some(n)) => format!("Partición {n} (Disco {})", disk.number),
         _ => "Partición".into(),
     }
@@ -116,13 +160,13 @@ fn status_text(it: &Item) -> String {
     if f.is_empty() { "Ninguno".into() } else { f.join(", ") }
 }
 
-fn item_row(disk: &Disk, di: usize, it: &Item, id: i32) -> Row {
+fn item_row(disk: &Disk, di: usize, it: &Item, id: i32, pending: bool) -> Row {
     let dash = || SharedString::from("-");
     let unalloc = it.kind == Kind::Unallocated;
     Row {
         id,
         header: false,
-        title: item_title(it).into(),
+        title: it.title().into(),
         fs: if unalloc { dash() } else { it.fs.clone().into() },
         total: fmt_bytes(it.size).into(),
         used: it.used().map_or_else(dash, |u| fmt_bytes(u).into()),
@@ -138,14 +182,16 @@ fn item_row(disk: &Disk, di: usize, it: &Item, id: i32) -> Row {
         tone: tone(it.kind),
         disk: di as i32,
         locked: false,
+        pending,
     }
 }
 
 type Models = (Vec<Row>, Vec<DiskItem>, Vec<Option<(usize, usize)>>);
 
-fn build_models(scan: &Scan) -> Models {
+/// The rows of the list and the cards of the map, drawn from the preview.
+fn build_models(view: &Preview) -> Models {
     let (mut rows, mut maps, mut index) = (Vec::new(), Vec::new(), Vec::new());
-    for (di, d) in scan.disks.iter().enumerate() {
+    for (di, d) in view.scan.disks.iter().enumerate() {
         let subtitle = format!("(Básico, {} {}/{})", d.style, fmt_bytes(d.size), d.name);
         rows.push(Row {
             id: -2,
@@ -157,7 +203,7 @@ fn build_models(scan: &Scan) -> Models {
         index.push(None);
         let mut parts = Vec::new();
         for (ii, it) in d.items.iter().enumerate() {
-            let row = item_row(d, di, it, rows.len() as i32);
+            let row = item_row(d, di, it, rows.len() as i32, view.is_pending(d, it));
             parts.push(row.clone());
             rows.push(row);
             index.push(Some((di, ii)));
@@ -173,19 +219,23 @@ fn build_models(scan: &Scan) -> Models {
 
 /// Pushes the whole state to the window.
 fn sync(ui: &MainWindow, st: &mut State) {
-    let (rows, maps, index) = st.scan.as_ref().map(build_models).unwrap_or_default();
-    st.index = index;
+    let (notice, (rows, maps, _)) = st.recompute();
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_disks(ModelRc::new(VecModel::from(maps)));
     ui.set_selected(st.selected.and_then(|k| st.row_of(k)).unwrap_or(-1));
-    let disk_row = st.selected_disk.and_then(|n| st.scan.as_ref()?.disks.iter().position(|d| d.number == n));
+    let disk_row = st.selected_disk.and_then(|n| st.view.scan.disks.iter().position(|d| d.number == n));
     ui.set_selected_disk(disk_row.map_or(-1, |p| p as i32));
     sync_selection(ui, st);
-    ui.set_pending(strings(st.pending.iter().map(QueuedOp::describe)));
+    ui.set_pending(strings(st.pending.iter().enumerate().map(|(i, op)| format!("{}. {}", i + 1, op.describe()))));
     ui.set_can_undo(!st.pending.is_empty());
     ui.set_can_redo(!st.undone.is_empty());
     ui.set_elevated(st.dry_run || st.scan.as_ref().is_some_and(|s| s.elevated));
     sync_pages(ui, st.scan.as_ref());
+    if let Some(why) = notice {
+        ui.set_dlg_title("".into());
+        ui.set_dlg_message(why.into());
+        ui.set_dialog("message".into());
+    }
 }
 
 /// Data for the welcome, clone and clean-up screens (all of it comes from the latest scan).
@@ -239,13 +289,14 @@ fn disk_lines(disk: &Disk) -> Vec<String> {
     lines
 }
 
-/// Updates the operations panel according to the selected disk or partition.
+/// Updates the operations panel according to the selected disk or partition, as the preview shows them.
 fn sync_selection(ui: &MainWindow, st: &State) {
     ui.set_has_disk_selection(false);
-    let Some(scan) = st.scan.as_ref() else {
+    if st.scan.is_none() {
         ui.set_has_selection(false);
         return;
-    };
+    }
+    let scan = &st.view.scan;
     if let Some(disk) = st.selected_disk.and_then(|n| scan.disks.iter().find(|d| d.number == n)) {
         ui.set_has_selection(false);
         ui.set_has_disk_selection(true);
@@ -259,28 +310,23 @@ fn sync_selection(ui: &MainWindow, st: &State) {
             }
             .into(),
         );
-        ui.set_reason_split(plan_blocker(scan, &st.pending, disk, None).unwrap_or_default().into());
+        ui.set_reason_split(plan_blocker(scan, disk, None).unwrap_or_default().into());
         return;
     }
     let Some((disk, it)) = st.item(ui.get_selected()) else {
         ui.set_has_selection(false);
         return;
     };
-    let queued = st.pending.iter().any(|o| o.disk == disk.number && Some(o.part) == it.number);
-    let reason = |r: Result<(), String>| -> SharedString {
-        if queued {
-            "Ya hay una operación pendiente en esta partición.".into()
-        } else {
-            r.err().unwrap_or_default().into()
-        }
-    };
+    let pending = st.view.is_pending(disk, it);
+    let reason = |r: Result<(), String>| -> SharedString { r.err().unwrap_or_default().into() };
     ui.set_reason_format(reason(ops::check_format(scan, disk, it)));
     ui.set_reason_label(reason(ops::check_label(scan, disk, it)));
     ui.set_reason_letter(reason(ops::check_letter(scan, disk, it)));
-    let split_reason = if it.kind == Kind::Unallocated { plan_blocker(scan, &st.pending, disk, Some(it.offset)) } else { None };
+    ui.set_reason_delete(reason(ops::check_delete(scan, disk, it)));
+    let split_reason = if it.kind == Kind::Unallocated { plan_blocker(scan, disk, Some(it.offset)) } else { None };
     ui.set_reason_split(split_reason.unwrap_or_default().into());
     ui.set_free_space(it.kind == Kind::Unallocated);
-    ui.set_sel_title(sel_title(disk, it).into());
+    ui.set_sel_title(sel_title(disk, it, pending).into());
     let mut lines = vec![format!("Capacidad: {}", fmt_bytes(it.size))];
     if let (Some(u), Some(f)) = (it.used(), it.free) {
         lines.push(format!("Usado: {}  ·  Libre: {}", fmt_bytes(u), fmt_bytes(f)));
@@ -291,7 +337,14 @@ fn sync_selection(ui: &MainWindow, st: &State) {
     lines.push(format!("Tipo: {}", kind_text(it)));
     if let Some(n) = it.number {
         let sys = if disk.is_system { ", disco del sistema" } else { "" };
-        lines.push(format!("Disco {} ({}), partición {n}{sys}", disk.number, disk.bus));
+        if pending {
+            lines.push(format!("Disco {} ({}), partición nueva{sys}", disk.number, disk.bus));
+        } else {
+            lines.push(format!("Disco {} ({}), partición {n}{sys}", disk.number, disk.bus));
+        }
+    }
+    if pending {
+        lines.push("Cambio pendiente: aún no se ha escrito en el disco.".into());
     }
     ui.set_sel_lines(strings(lines));
     ui.set_has_selection(true);
@@ -301,14 +354,8 @@ fn sync_selection(ui: &MainWindow, st: &State) {
 
 /// Why partitions cannot be created right now on this disk (or in the `prefer` gap).
 /// `None` if they can.
-fn plan_blocker(scan: &Scan, pending: &[QueuedOp], disk: &Disk, prefer: Option<u64>) -> Option<String> {
-    ops::check_create_disk(scan, disk)
-        .err()
-        .or_else(|| {
-            let queued = pending.iter().any(|o| o.disk == disk.number && matches!(o.kind, OpKind::Create(_)));
-            queued.then(|| "Ya hay una creación de particiones pendiente en este disco: aplícala o deshazla antes.".to_string())
-        })
-        .or_else(|| plan::find_area(disk, prefer).err())
+fn plan_blocker(scan: &Scan, disk: &Disk, prefer: Option<u64>) -> Option<String> {
+    ops::check_create_disk(scan, disk).err().or_else(|| plan::find_area(disk, prefer).err())
 }
 
 /// The split-disk dialog ("Dividir disco", several partitions) or the create-partition one
@@ -324,22 +371,23 @@ struct PlanSession {
 }
 
 impl PlanSession {
-    fn new(scan: &Scan, disk: &Disk, prefer: Option<u64>, multi: bool, pending: &[QueuedOp]) -> Result<Self, String> {
-        if let Some(reason) = plan_blocker(scan, pending, disk, prefer) {
+    /// `scan` is the preview of the queue: the free space it offers, and the letters, are what is left once the
+    /// operations already queued have run.
+    fn new(scan: &Scan, disk: &Disk, prefer: Option<u64>, multi: bool) -> Result<Self, String> {
+        if let Some(reason) = plan_blocker(scan, disk, prefer) {
             return Err(reason);
         }
         let area = plan::find_area(disk, prefer)?;
-        let letters = ops::free_letters(scan, pending);
+        let letters = ops::free_letters(scan);
         let plan = plan::Plan::new(area.size, area.style, if multi { 2 } else { 1 }, letters, area.existing_primaries);
         Ok(PlanSession { multi, area, plan, sel: 0, error: String::new() })
     }
 
-    /// The operation that will be put in the queue on accepting. Fails if the plan is not valid, if
-    /// it clashes with the queue, or if it no longer matches the current state of the disks.
-    fn to_op(&self, scan: &Scan, pending: &[QueuedOp]) -> Result<QueuedOp, String> {
+    /// The operation that will be put in the queue on accepting. Fails if the plan is not valid or if
+    /// it does not fit the preview of the queue (the state it will run on).
+    fn to_op(&self, scan: &Scan) -> Result<QueuedOp, String> {
         let disk = scan.disks.iter().find(|d| d.number == self.area.disk).ok_or("El disco ya no existe.")?;
-        let op = QueuedOp::create(disk.number, self.plan.to_spec(&self.area, disk)?);
-        ops::check_queue(pending, &op)?;
+        let op = QueuedOp::create(disk, self.plan.to_spec(&self.area, disk)?);
         ops::verify(scan, &op)?;
         Ok(op)
     }
@@ -442,16 +490,20 @@ impl PlanSession {
     }
 }
 
-/// Which disk and which gap get divided: the chosen disk (its largest gap) or the selected gap.
+/// Which disk and which gap get divided: the chosen disk (its largest gap) or the selected gap, as the
+/// preview of the queue shows them.
 fn start_plan(st: &State, row: i32, multi: bool) -> Result<PlanSession, String> {
-    let scan = st.scan.as_ref().ok_or("Aún no se han leído los discos.")?;
+    if st.scan.is_none() {
+        return Err("Aún no se han leído los discos.".into());
+    }
+    let scan = &st.view.scan;
     let (disk, prefer) = match (st.selected_disk, st.item(row)) {
         (Some(n), _) => (scan.disks.iter().find(|d| d.number == n), None),
         (None, Some((d, it))) => (Some(d), (it.kind == Kind::Unallocated).then_some(it.offset)),
         (None, None) => (None, None),
     };
     let disk = disk.ok_or("Elige primero un disco o un espacio sin asignar.")?;
-    PlanSession::new(scan, disk, prefer, multi, &st.pending)
+    PlanSession::new(scan, disk, prefer, multi)
 }
 
 /// Everything the dialog draws, computed from the session.
@@ -466,7 +518,7 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
 
     // Disk strip: what already exists before the area, the plan, and what comes after.
     let existing = |it: &Item| {
-        let mut row = item_row(disk, 0, it, -1);
+        let mut row = item_row(disk, 0, it, -1, false);
         row.locked = it.kind != Kind::Unallocated;
         row
     };
@@ -560,8 +612,8 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
 }
 
 fn push_plan(ui: &MainWindow, st: &State) {
-    if let (Some(scan), Some(s)) = (st.scan.as_ref(), st.plan.as_ref()) {
-        ui.set_plan(plan_state(scan, s));
+    if let Some(s) = st.plan.as_ref() {
+        ui.set_plan(plan_state(&st.view.scan, s));
     }
 }
 
@@ -599,14 +651,17 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
     });
 }
 
+/// Builds the operation the dialog asked for on the selected partition. It is planned on the preview of
+/// the queue, so it can also be about a partition that an operation already queued is going to create.
 fn build_op(st: &State, id: i32, kind: &str, a: &str, b: &str) -> Result<QueuedOp, String> {
-    let scan = st.scan.as_ref().ok_or("Aún no se han leído los discos.")?;
-    let (disk, it) = st.item(id).ok_or("No hay ninguna partición seleccionada.")?;
-    let part = it.number.ok_or("El espacio no asignado no admite esta operación.")?;
-    if st.pending.iter().any(|o| o.disk == disk.number && o.part == part) {
-        return Err("Ya hay una operación pendiente en esta partición.".into());
+    if st.scan.is_none() {
+        return Err("Aún no se han leído los discos.".into());
     }
-    let letter = it.letter.ok_or("La partición no tiene letra de unidad.")?;
+    let scan = &st.view.scan;
+    let (disk, it) = st.item(id).ok_or("No hay ninguna partición seleccionada.")?;
+    if it.number.is_none() {
+        return Err("El espacio no asignado no admite esta operación.".into());
+    }
     let kind = match kind {
         "format" => {
             ops::check_format(scan, disk, it)?;
@@ -624,30 +679,28 @@ fn build_op(st: &State, id: i32, kind: &str, a: &str, b: &str) -> Result<QueuedO
         "letter" => {
             ops::check_letter(scan, disk, it)?;
             let new = a.chars().next().map(|c| c.to_ascii_uppercase()).ok_or("Elige una letra.")?;
-            if !ops::free_letters(scan, &st.pending).contains(&new) {
+            if !ops::free_letters(scan).contains(&new) {
                 return Err(format!("La letra {new}: no está disponible."));
             }
             OpKind::Letter { new }
         }
+        "delete" => {
+            ops::check_delete(scan, disk, it)?;
+            OpKind::Delete
+        }
         _ => return Err("Operación desconocida.".into()),
     };
-    Ok(QueuedOp { disk: disk.number, part, size: it.size, letter, kind })
+    let op = QueuedOp::on_partition(disk, it, kind);
+    ops::verify(scan, &op)?; // the same check that runs again, on the real disks, before it is executed
+    Ok(op)
 }
 
-/// Checks the whole queue against a fresh scan and, only if everything matches, runs it.
+/// Applies the queue: it is checked as a whole first and then run one operation at a time (`apply`).
 fn run_batch(list: &[QueuedOp], weak: &slint::Weak<MainWindow>, dry_run: bool) -> Result<usize, String> {
-    let fresh = disks::scan()?;
-    for op in list {
-        ops::verify(&fresh, op).map_err(|e| format!("No se aplicó nada. «{}»: {e}", op.describe()))?;
-    }
-    for (i, op) in list.iter().enumerate() {
+    apply::run_queue(list, dry_run, &mut |i, op| {
         let text = format!("Aplicando {}/{}: {}", i + 1, list.len(), op.describe());
         let _ = weak.upgrade_in_event_loop(move |ui| ui.set_busy_text(text.into()));
-        ops::execute(op, dry_run).map_err(|e| {
-            format!("Falló «{}»: {e}\nLas operaciones restantes no se ejecutaron.", op.describe())
-        })?;
-    }
-    Ok(list.len())
+    })
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -714,13 +767,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 if st.pending.is_empty() {
                     return;
                 }
-                ui.set_apply_needs_word(st.pending.iter().any(QueuedOp::is_destructive));
+                let word = ops::confirm_word(&st.pending);
+                ui.set_apply_needs_word(!word.is_empty());
+                ui.set_apply_word(word.into());
                 ui.set_apply_warning(ops::apply_warning(&st.pending).into());
                 ui.set_confirm_text("".into());
                 ui.set_dialog("apply".into());
                 return;
             }
-            let (Some(scan), Some((disk, it))) = (st.scan.as_ref(), st.item(ui.get_selected())) else {
+            let scan = &st.view.scan;
+            let Some((disk, it)) = st.item(ui.get_selected()) else {
                 return;
             };
             let blocked = |r: Result<(), String>| -> bool {
@@ -748,7 +804,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 "letter" => {
                     if !blocked(ops::check_letter(scan, disk, it)) {
-                        let free = ops::free_letters(scan, &st.pending);
+                        let free = ops::free_letters(scan);
                         if free.is_empty() {
                             blocked(Err("No quedan letras de unidad libres.".into()));
                         } else {
@@ -756,6 +812,12 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_free_letters(strings(free.iter().map(char::to_string)));
                             ui.set_dialog("letter".into());
                         }
+                    }
+                }
+                "delete" => {
+                    let refused = blocked(ops::check_delete(scan, disk, it));
+                    if !refused {
+                        ui.set_dialog("delete".into());
                     }
                 }
                 _ => {}
@@ -795,8 +857,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_dlg_error("Se necesitan permisos de administrador.".into());
                 return;
             }
-            if st.pending.iter().any(QueuedOp::is_destructive) && word.trim() != ops::CONFIRM_WORD {
-                ui.set_dlg_error(format!("Escribe {} para confirmar.", ops::CONFIRM_WORD).into());
+            let needed = ops::confirm_word(&st.pending);
+            if !needed.is_empty() && word.trim() != needed {
+                ui.set_dlg_error(format!("Escribe {needed} para confirmar.").into());
                 return;
             }
             // The queue is emptied right here, so an operation can never run twice.
@@ -863,7 +926,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut st = lock(&shared);
             let number = usize::try_from(row)
                 .ok()
-                .and_then(|i| st.scan.as_ref()?.disks.get(i))
+                .and_then(|i| st.view.scan.disks.get(i))
                 .map(|d| d.number);
             let Some(number) = number else { return };
             st.selected = None;
@@ -922,11 +985,16 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let ui = weak.unwrap();
             let mut st = lock(&shared);
-            let (Some(scan), Some(s)) = (st.scan.as_ref(), st.plan.as_ref()) else { return };
+            let Some(s) = st.plan.as_ref() else { return };
             // Nothing is written here: the operation only enters the queue, and runs with "Aplicar" (Apply).
-            match s.to_op(scan, &st.pending) {
+            match s.to_op(&st.view.scan) {
                 Ok(op) => {
                     ui.set_status(format!("En cola: {}", op.describe()).into());
+                    // The new partitions are on the map now: the first one is the one chosen.
+                    if let OpKind::Create(spec) = &op.kind {
+                        st.selected = spec.volumes.first().map(|v| (op.disk, v.offset));
+                        st.selected_disk = None;
+                    }
                     st.undone.clear();
                     st.pending.push(op);
                     st.plan = None;
@@ -1002,7 +1070,7 @@ mod tests {
     }
 
     fn session(multi: bool) -> PlanSession {
-        PlanSession::new(&scan(vec![]), &empty_disk(), None, multi, &[]).unwrap()
+        PlanSession::new(&scan(vec![]), &empty_disk(), None, multi).unwrap()
     }
 
     #[test]
@@ -1079,7 +1147,7 @@ mod tests {
             item(Kind::Data, MIB, 10 * GIB),
             item(Kind::Unallocated, 10 * GIB + MIB, 90 * GIB - MIB),
         ]);
-        let mut s = PlanSession::new(&scan(vec![]), &used, None, true, &[]).unwrap();
+        let mut s = PlanSession::new(&scan(vec![]), &used, None, true).unwrap();
         s.set_field("style", "MBR");
         assert_eq!(s.plan.style, Style::Gpt, "a disk with partitions does not change style");
     }
@@ -1127,34 +1195,20 @@ mod tests {
     #[test]
     fn accepting_builds_a_create_operation_with_absolute_positions() {
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
         s.set_field("label", "Datos");
-        let op = s.to_op(&sc, &[]).unwrap();
+        let op = s.to_op(&sc).unwrap();
         let OpKind::Create(spec) = &op.kind else { panic!("it had to be a creation") };
-        assert_eq!((op.disk, op.part), (0, 0), "does not point at any existing partition");
+        assert_eq!(op.disk, 0);
+        assert_eq!(op.target.kind, Kind::Unallocated, "it acts on a gap, not on a partition");
         assert!(op.is_destructive());
         assert_eq!(spec.volumes.len(), 2);
         // Absolute positions: the gap starts at 1 MiB and is divided entirely, one partition after another.
         assert_eq!(spec.volumes[0].offset, MIB);
         assert_eq!(spec.volumes[1].offset, spec.volumes[0].offset + spec.volumes[0].size);
         assert_eq!((spec.volumes[0].label.as_str(), spec.volumes[0].letter), ("Datos", Some('E')));
-        assert_eq!((spec.gap_offset, spec.disk_serial.as_str()), (MIB, "SN-TEST"));
+        assert_eq!((spec.gap_offset, op.id.serial.as_str()), (MIB, "SN-TEST"));
         assert!(op.describe().starts_with("Crear 2 particiones en el disco 0 (GPT): E: NTFS "), "{}", op.describe());
-    }
-
-    #[test]
-    fn accepting_is_refused_when_it_clashes_with_the_queue() {
-        let sc = scan(vec![empty_disk()]);
-        let s = PlanSession::new(&sc, &sc.disks[0], None, false, &[]).unwrap();
-        let first = s.to_op(&sc, &[]).unwrap();
-        let queue = std::slice::from_ref(&first);
-        // A second creation on the same disk is not accepted while the first is still in the queue...
-        assert!(s.to_op(&sc, queue).unwrap_err().contains("pendiente"));
-        // ...and the dialog does not even open.
-        assert!(PlanSession::new(&sc, &sc.disks[0], None, false, queue).is_err());
-        assert!(plan_blocker(&sc, queue, &sc.disks[0], None).is_some());
-        // The letter reserved by the queue is no longer offered.
-        assert!(!ops::free_letters(&sc, queue).contains(&'E'));
     }
 
     #[test]
@@ -1162,16 +1216,16 @@ mod tests {
         let mut sys = empty_disk();
         sys.is_system = true;
         let sc = scan(vec![sys]);
-        let err = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).err().unwrap();
+        let err = PlanSession::new(&sc, &sc.disks[0], None, true).err().unwrap();
         assert!(err.contains("Windows"), "{err}");
         let ok = scan(vec![empty_disk()]);
-        assert!(plan_blocker(&ok, &[], &ok.disks[0], None).is_none());
+        assert!(plan_blocker(&ok, &ok.disks[0], None).is_none());
     }
 
     #[test]
     fn the_dialog_blocks_accept_for_what_cannot_be_applied_yet() {
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
         assert!(plan_state(&sc, &s).can_accept);
         // Logical on MBR: the layout is valid, but it cannot really be written yet.
         s.set_field("style", "MBR");
@@ -1179,7 +1233,7 @@ mod tests {
         let state = plan_state(&sc, &s);
         assert!(!state.can_accept);
         assert!(state.issue.contains("lógicas"), "{}", state.issue);
-        assert!(s.to_op(&sc, &[]).unwrap_err().contains("lógicas"));
+        assert!(s.to_op(&sc).unwrap_err().contains("lógicas"));
         // An error on accepting is shown in the dialog until something is edited.
         s.set_field("kind", "Primaria");
         s.error = "El disco cambió.".into();
@@ -1191,14 +1245,43 @@ mod tests {
         let mut raw = empty_disk();
         raw.style = "RAW".into();
         let sc = scan(vec![raw]);
-        let s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
+        let s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
         assert!(plan_state(&sc, &s).style_note.contains("no está inicializado"));
 
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
         assert_eq!(plan_state(&sc, &s).style_note, "");
         s.set_field("style", "MBR");
         assert!(plan_state(&sc, &s).style_note.contains("reinicializará"));
+    }
+
+    /// A state that holds `disks` as the real scan and has nothing queued.
+    fn state(disks: Vec<Disk>) -> State {
+        let mut st = State { scan: Some(scan(disks)), ..State::default() };
+        st.recompute();
+        st
+    }
+
+    /// Row of the list that shows what starts at `offset` on disk 0.
+    fn row_at(st: &State, offset: u64) -> i32 {
+        st.row_of((0, offset)).unwrap_or_else(|| panic!("nothing at {offset} in the list"))
+    }
+
+    /// Queues an operation as the window does and checks that the whole queue still fits.
+    fn queue(st: &mut State, op: QueuedOp) {
+        st.undone.clear();
+        st.pending.push(op);
+        assert_eq!(st.recompute().0, None, "the queue must still fit");
+    }
+
+    /// Plans a creation of one partition of `size_gb` GB in the largest free space of disk 0 and queues it.
+    fn queue_creation(st: &mut State, size_gb: &str) {
+        st.selected_disk = Some(0);
+        let mut s = start_plan(st, -1, false).unwrap();
+        s.set_field("size", size_gb);
+        let op = s.to_op(&st.view.scan).unwrap();
+        queue(st, op);
+        st.selected_disk = None;
     }
 
     #[test]
@@ -1208,8 +1291,7 @@ mod tests {
             item(Kind::Data, 2 * GIB + MIB, 10 * GIB),
             item(Kind::Unallocated, 12 * GIB + MIB, 80 * GIB),
         ]);
-        let mut st = State { scan: Some(scan(vec![two_blocks])), ..State::default() };
-        st.index = vec![None, Some((0, 0)), Some((0, 1)), Some((0, 2))];
+        let mut st = state(vec![two_blocks]);
 
         // With nothing chosen it is not known what to split.
         assert!(start_plan(&st, -1, true).is_err());
@@ -1221,5 +1303,161 @@ mod tests {
         assert_eq!(start_plan(&st, 1, false).unwrap().area.raw_offset, MIB);
         // A partition holding data cannot be split: it falls back to the disk's largest gap.
         assert_eq!(start_plan(&st, 2, true).unwrap().area.raw_offset, 12 * GIB + MIB);
+    }
+
+    #[test]
+    fn a_second_creation_goes_into_the_space_the_first_one_left() {
+        let mut st = state(vec![empty_disk()]);
+        queue_creation(&mut st, "20");
+        // The new partition is on the map already, and the free space starts after it.
+        let first = row_at(&st, MIB);
+        assert!(st.item(first).unwrap().1.kind == Kind::Data && st.view.is_pending(st.item(first).unwrap().0, st.item(first).unwrap().1));
+        st.selected_disk = Some(0);
+        let second = start_plan(&st, -1, false).unwrap();
+        assert_eq!(second.area.raw_offset, MIB + 20 * GIB);
+        // E: went to the first partition, so the second one is offered the next free letter.
+        assert_eq!(second.plan.parts[0].letter, Some('G'));
+        queue_creation(&mut st, "30");
+        assert_eq!(st.pending.len(), 2);
+        assert_eq!(st.view.scan.disks[0].items.iter().filter(|i| i.number.is_some()).count(), 2);
+        // The real scan has not changed at all.
+        assert!(st.scan.as_ref().unwrap().disks[0].items.iter().all(|i| i.kind == Kind::Unallocated));
+    }
+
+    #[test]
+    fn what_was_just_created_can_be_formatted_relabelled_and_deleted_before_applying() {
+        let mut st = state(vec![empty_disk()]);
+        queue_creation(&mut st, "20");
+        let new = row_at(&st, MIB);
+
+        // Formatting and changing the letter of a partition that does not exist on the disk yet.
+        let op = build_op(&st, new, "format", "Fotos", "exFAT").unwrap();
+        assert_eq!(op.describe(), "Formatear E: como exFAT, etiqueta \"Fotos\"");
+        queue(&mut st, op);
+        let op = build_op(&st, new, "letter", "H", "").unwrap();
+        queue(&mut st, op);
+        let (disk, it) = st.item(new).unwrap();
+        assert_eq!((it.fs.as_str(), it.label.as_str(), it.letter), ("exFAT", "Fotos", Some('H')));
+        assert!(st.view.is_pending(disk, it));
+        // The letter it gave up is free again for whatever comes next.
+        assert!(ops::free_letters(&st.view.scan).contains(&'E'));
+        assert!(!ops::free_letters(&st.view.scan).contains(&'H'));
+
+        // Changing its label goes through the same checks as for a real partition.
+        let err = build_op(&st, new, "label", &"x".repeat(12), "").unwrap_err();
+        assert!(err.contains("11"), "{err}");
+
+        // Deleting it leaves one free block again, and the list shows exactly that.
+        let op = build_op(&st, new, "delete", "", "").unwrap();
+        queue(&mut st, op);
+        assert_eq!(st.pending.len(), 4);
+        assert!(st.view.scan.disks[0].items.iter().all(|i| i.kind == Kind::Unallocated));
+        assert!(st.view.touched.is_empty());
+        assert!(st.scan.as_ref().unwrap().disks[0].items.iter().all(|i| i.kind == Kind::Unallocated));
+    }
+
+    #[test]
+    fn the_pending_list_is_numbered_in_the_order_it_runs() {
+        let mut st = state(vec![empty_disk()]);
+        queue_creation(&mut st, "20");
+        let op = build_op(&st, row_at(&st, MIB), "label", "Datos", "").unwrap();
+        queue(&mut st, op);
+        let lines: Vec<String> = st.pending.iter().enumerate().map(|(i, op)| format!("{}. {}", i + 1, op.describe())).collect();
+        assert!(lines[0].starts_with("1. Crear 1 partición en el disco 0 (GPT): E: NTFS 20 GB"), "{}", lines[0]);
+        assert_eq!(lines[1], "2. Cambiar etiqueta de E: a \"Datos\"");
+    }
+
+    /// Disk 0 with F: (10 GiB) at the start, a free block, G: (10 GiB) and another free block.
+    fn disk_with_two_partitions() -> Disk {
+        let mut f = item(Kind::Data, MIB, 10 * GIB);
+        (f.letter, f.fs, f.label) = (Some('F'), "NTFS".into(), "Fotos".into());
+        let mut g = item(Kind::Data, 20 * GIB + MIB, 10 * GIB);
+        (g.letter, g.fs, g.label) = (Some('G'), "NTFS".into(), "Copias".into());
+        disk(vec![f, item(Kind::Unallocated, 10 * GIB + MIB, 10 * GIB), g, item(Kind::Unallocated, 30 * GIB + MIB, 70 * GIB - MIB)])
+    }
+
+    #[test]
+    fn deleting_selects_the_free_space_that_takes_its_place() {
+        let mut st = state(vec![disk_with_two_partitions()]);
+        let g = row_at(&st, 20 * GIB + MIB);
+        st.selected = Some((0, 20 * GIB + MIB));
+        let op = build_op(&st, g, "delete", "", "").unwrap();
+        assert_eq!(op.describe(), "Eliminar G: Copias(NTFS), 10 GB (disco 0)");
+        queue(&mut st, op);
+        // G: and the two blocks around it are one block now, and that block is what is selected.
+        let items = &st.view.scan.disks[0].items;
+        assert_eq!(items.len(), 2, "F: and one free block");
+        assert_eq!((items[1].kind, items[1].offset), (Kind::Unallocated, 10 * GIB + MIB));
+        assert_eq!(st.selected, Some((0, 10 * GIB + MIB)));
+        let (_, selected) = st.item(st.row_of(st.selected.unwrap()).unwrap()).unwrap();
+        assert_eq!(selected.kind, Kind::Unallocated);
+        // Undo brings the partition back and selects it again.
+        st.undone.extend(st.pending.pop());
+        st.recompute();
+        assert_eq!(st.selected, Some((0, 10 * GIB + MIB)), "the block that was selected is now the one between F: and G:");
+        assert!(st.view.scan.disks[0].items.iter().any(|i| i.letter == Some('G')));
+    }
+
+    #[test]
+    fn deleting_is_not_offered_for_what_must_not_be_deleted() {
+        let mut win = item(Kind::Data, MIB, 10 * GIB);
+        (win.letter, win.fs, win.is_boot) = (Some('C'), "NTFS".into(), true);
+        let mut st = state(vec![disk_with_two_partitions(), {
+            let mut d = disk(vec![win]);
+            d.number = 1;
+            d
+        }]);
+        st.scan.as_mut().unwrap().sys_drive = Some('C');
+        st.recompute();
+        // The Windows partition, the drive the application runs from and a gap are refused...
+        let windows = st.row_of((1, MIB)).unwrap();
+        assert!(build_op(&st, windows, "delete", "", "").is_err());
+        let gap = row_at(&st, 10 * GIB + MIB);
+        assert!(build_op(&st, gap, "delete", "", "").unwrap_err().contains("no asignado"));
+        st.scan.as_mut().unwrap().exe_drive = Some('F');
+        st.recompute();
+        assert!(build_op(&st, row_at(&st, MIB), "delete", "", "").unwrap_err().contains("aplicación"));
+        // ...and an operation nobody knows about is too.
+        assert!(build_op(&st, row_at(&st, 20 * GIB + MIB), "borrar", "", "").is_err());
+    }
+
+    #[test]
+    fn a_letter_asked_for_by_an_operation_in_the_queue_is_not_offered_again() {
+        let mut st = state(vec![disk_with_two_partitions()]);
+        let op = build_op(&st, row_at(&st, MIB), "letter", "H", "").unwrap();
+        queue(&mut st, op);
+        assert!(build_op(&st, row_at(&st, 20 * GIB + MIB), "letter", "H", "").unwrap_err().contains("H:"));
+        // F: is the one that became free.
+        assert!(build_op(&st, row_at(&st, 20 * GIB + MIB), "letter", "F", "").is_ok());
+    }
+
+    #[test]
+    fn when_the_disks_change_the_operations_that_no_longer_fit_are_dropped_with_a_notice() {
+        let mut st = state(vec![disk_with_two_partitions()]);
+        let op = build_op(&st, row_at(&st, MIB), "label", "Nueva", "").unwrap();
+        queue(&mut st, op);
+        let op = build_op(&st, row_at(&st, 20 * GIB + MIB), "label", "Otra", "").unwrap();
+        queue(&mut st, op);
+        st.undone.push(build_op(&st, row_at(&st, MIB), "label", "Rehacer", "").unwrap());
+
+        // Somebody removed G: from outside: the second operation points at nothing.
+        let mut changed = disk_with_two_partitions();
+        changed.items.remove(2);
+        st.scan = Some(scan(vec![changed]));
+        let (notice, _) = st.recompute();
+        let notice = notice.expect("the queue should have been trimmed");
+        assert!(notice.contains("Se descartaron 1 operación"), "{notice}");
+        assert_eq!(st.pending.len(), 1);
+        assert!(st.undone.is_empty(), "redo makes no sense on a queue that changed");
+        assert_eq!(st.view.scan.disks[0].items[0].label, "Nueva", "what still fits is still shown");
+        // Once trimmed, recomputing again says nothing.
+        assert_eq!(st.recompute().0, None);
+    }
+
+    #[test]
+    fn no_operation_is_built_before_the_disks_are_read() {
+        let st = State::default();
+        assert!(build_op(&st, 0, "delete", "", "").is_err());
+        assert!(start_plan(&st, -1, true).is_err());
     }
 }

@@ -14,6 +14,7 @@ export struct Row {
     tone: int,        // 0 primary, 1 logical, 2 unallocated
     disk: int,        // index of the disk it belongs to (a disk's header chooses it)
     locked: bool,     // existing partition that the split dialog leaves untouched
+    pending: bool,   // the queued operations create or change it: it is not on the disk yet
 }
 
 export struct DiskItem {

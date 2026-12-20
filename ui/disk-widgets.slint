@@ -18,8 +18,8 @@ export component PartCell inherits Rectangle {
     opacity: root.part.locked ? 0.55 : 1;
     border-radius: 6px;
     border-width: 2px;
-    border-color: root.selected ? Theme.accent : transparent;
-    background: root.interactive && !root.selected && ta.has-hover ? Theme.btn-hover : transparent;
+    border-color: root.selected ? Theme.accent : (root.part.pending ? Theme.pending-border : transparent);
+    background: root.interactive && !root.selected && ta.has-hover ? Theme.btn-hover : (root.part.pending ? Theme.warn-soft : transparent);
 
     VerticalLayout {
         padding: 10px;
@@ -58,6 +58,15 @@ export component PartCell inherits Rectangle {
             color: Theme.text-dim;
             overflow: elide;
         }
+    }
+    // A queued operation creates or changes it: the dot says it is not on the disk yet.
+    if root.part.pending: Rectangle {
+        x: parent.width - 17px;
+        y: 3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.warn;
     }
     ta := TouchArea {
         enabled: root.interactive;

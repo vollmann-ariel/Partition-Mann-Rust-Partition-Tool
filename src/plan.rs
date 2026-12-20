@@ -413,9 +413,6 @@ impl Plan {
             return Err("Las particiones lógicas todavía no se pueden crear de verdad: elige «Primaria».".into());
         }
         Ok(ops::CreateSpec {
-            disk_name: disk.name.clone(),
-            disk_serial: disk.serial.clone(),
-            disk_size: disk.size,
             disk_style: disk.style.clone(),
             style: self.style,
             gap_offset: area.raw_offset,

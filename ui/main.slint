@@ -30,7 +30,7 @@ component TableRow inherits Rectangle {
             font-weight: 700;
             horizontal-stretch: 1;
         }
-        if !root.data.header: CellText { text: root.data.title; horizontal-stretch: 24; }
+        if !root.data.header: CellText { text: root.data.title; horizontal-stretch: 24; color: root.data.pending ? Theme.warn : Theme.text; }
         if !root.data.header: CellText { text: root.data.fs; horizontal-stretch: 9; }
         if !root.data.header: CellText { text: root.data.total; horizontal-stretch: 12; }
         if !root.data.header: CellText { text: root.data.used; horizontal-stretch: 12; }
@@ -76,6 +76,7 @@ export component MainWindow inherits Window {
     in property <string> reason-label: "";
     in property <string> reason-letter: "";
     in property <string> reason-split: "";
+    in property <string> reason-delete: "";
     // Panel of the chosen disk
     in property <bool> has-disk-selection: false;
     in property <string> dsel-title: "";
@@ -84,6 +85,7 @@ export component MainWindow inherits Window {
     // Split-disk / create-partition dialog ("Dividir disco" / "Crear partición")
     in property <PlanState> plan;
     in property <bool> apply-needs-word: false;
+    in property <string> apply-word: "";
     in property <string> apply-warning: "";
     in-out property <string> dlg-message: "";
     // Data for the welcome, clone and clean-up screens.
@@ -385,7 +387,7 @@ export component MainWindow inherits Window {
                                             spacing: 2px;
                                             OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
                                             OpRow { icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
-                                            OpRow { icon: @image-url("icons/trash.svg"); text: "Borrar"; usable: false; }
+                                            OpRow { icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
                                             OpRow { icon: @image-url("icons/merge.svg"); text: "Fusionar"; usable: false; }
                                         }
                                         if !root.free-space: Rectangle {
@@ -443,7 +445,7 @@ export component MainWindow inherits Window {
                                             x: 10px;
                                             width: parent.width - 10px;
                                             height: parent.height;
-                                            text: "• " + p;
+                                            text: p;
                                             wrap: word-wrap;
                                             overflow: elide;
                                             font-size: 12px;
@@ -504,6 +506,7 @@ export component MainWindow inherits Window {
                             LegendItem { swatch: Theme.bar-primary; text: "Primaria"; }
                             LegendItem { swatch: Theme.bar-logical; text: "Lógica"; }
                             LegendItem { swatch: Theme.track; text: "Sin asignar"; checkered: true; }
+                            LegendItem { swatch: Theme.warn; text: "Cambio pendiente"; }
                         }
                     }
                 }
@@ -585,12 +588,32 @@ export component MainWindow inherits Window {
             }
         }
 
+        if root.dialog == "delete": ModalCard {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            title: "Eliminar partición";
+            Text {
+                text: "Se eliminará \{root.sel-title} y se perderán todos sus datos. La operación se pondrá en cola y solo se ejecutará al pulsar Aplicar.";
+                wrap: word-wrap;
+                color: Theme.danger;
+                font-size: 12px;
+            }
+            InfoLines { lines: root.sel-lines; }
+            if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("delete", "", ""); } }
+            }
+        }
+
         if root.dialog == "apply": ModalCard {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             title: "Aplicar operaciones pendientes";
             Text { text: "Se ejecutarán en este orden sobre los discos reales:"; wrap: word-wrap; color: Theme.text; font-size: 12px; }
-            for p in root.pending: Text { text: "• " + p; wrap: word-wrap; color: Theme.text; }
+            for p in root.pending: Text { text: p; wrap: word-wrap; color: Theme.text; }
             if root.apply-needs-word: Text {
                 text: root.apply-warning;
                 wrap: word-wrap;
@@ -606,7 +629,7 @@ export component MainWindow inherits Window {
                 Button {
                     text: "Aplicar ahora";
                     primary: true;
-                    enabled: !root.apply-needs-word || root.confirm-text == "FORMATEAR";
+                    enabled: !root.apply-needs-word || root.confirm-text == root.apply-word;
                     clicked => { root.apply(root.confirm-text); }
                 }
             }

@@ -45,6 +45,18 @@ impl Item {
     pub fn used(&self) -> Option<u64> {
         self.free.map(|f| self.size.saturating_sub(f))
     }
+
+    /// Short name as the partition list shows it: "D: Backup(NTFS)", "(EFI)", "(Sin asignar)".
+    pub fn title(&self) -> String {
+        match (self.kind, self.letter) {
+            (Kind::Unallocated, _) => "(Sin asignar)".into(),
+            (_, Some(l)) => format!("{l}: {}({})", self.label, self.fs),
+            (Kind::Efi, None) => "(EFI)".into(),
+            (Kind::Msr, None) => "(Reservada)".into(),
+            (Kind::Recovery, None) => "(Recuperación)".into(),
+            (_, None) => format!("*: ({})", self.fs),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +259,27 @@ fn unallocated(offset: u64, size: u64) -> Item {
     }
 }
 
+/// Orders the partitions and puts the unallocated gaps between them and at the end of the disk. Reading the
+/// disks and previewing the queued changes both use it, so a map drawn from a preview is laid out exactly like
+/// one drawn from the disk itself (a queued creation asks for "the gap as the scan showed it").
+pub fn with_gaps(mut items: Vec<Item>, disk_size: u64) -> Vec<Item> {
+    items.retain(|i| i.kind != Kind::Unallocated);
+    items.sort_by_key(|i| i.offset);
+    let mut out = Vec::with_capacity(items.len() + 2);
+    let mut cursor = MIB;
+    for it in items {
+        if it.offset > cursor + GAP_MIN {
+            out.push(unallocated(cursor, it.offset - cursor));
+        }
+        cursor = cursor.max(it.offset + it.size);
+        out.push(it);
+    }
+    if disk_size > cursor + GAP_MIN {
+        out.push(unallocated(cursor, disk_size - cursor));
+    }
+    out
+}
+
 fn build(raw: Raw) -> Scan {
     let exe_drive = std::env::current_exe().ok().and_then(|p| {
         let s = p.to_string_lossy().replace("\\\\?\\", "");
@@ -265,7 +298,7 @@ fn build(raw: Raw) -> Scan {
             let all: Vec<&RawPart> = raw.parts.iter().filter(|p| p.disk_number == d.number).collect();
             let ext = all.iter().find(|p| is_extended(p)).map(|p| (p.offset, p.offset + p.size));
 
-            let mut items: Vec<Item> = all
+            let items: Vec<Item> = all
                 .iter()
                 .filter(|p| !is_extended(p))
                 .map(|p| {
@@ -299,21 +332,7 @@ fn build(raw: Raw) -> Scan {
                     }
                 })
                 .collect();
-            items.sort_by_key(|i| i.offset);
-
-            // Unallocated space between partitions and at the end of the disk.
-            let mut with_gaps = Vec::with_capacity(items.len() + 2);
-            let mut cursor = MIB;
-            for it in items {
-                if it.offset > cursor + GAP_MIN {
-                    with_gaps.push(unallocated(cursor, it.offset - cursor));
-                }
-                cursor = cursor.max(it.offset + it.size);
-                with_gaps.push(it);
-            }
-            if d.size > cursor + GAP_MIN {
-                with_gaps.push(unallocated(cursor, d.size - cursor));
-            }
+            let items = with_gaps(items, d.size);
 
             Disk {
                 number: d.number,
@@ -326,7 +345,7 @@ fn build(raw: Raw) -> Scan {
                 offline: d.is_offline,
                 read_only: d.is_read_only,
                 health: d.health.clone().unwrap_or_default(),
-                items: with_gaps,
+                items,
             }
         })
         .collect();
@@ -374,7 +393,77 @@ pub fn fmt_bytes(b: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_bytes, run_powershell};
+    use super::{fmt_bytes, run_powershell, unallocated, with_gaps, Item, Kind, MIB};
+
+    fn part(kind: Kind, offset: u64, size: u64) -> Item {
+        Item {
+            number: Some(1),
+            offset,
+            size,
+            letter: None,
+            label: String::new(),
+            fs: "NTFS".into(),
+            free: None,
+            kind,
+            is_boot: false,
+            is_system: false,
+            is_active: false,
+            is_hidden: false,
+        }
+    }
+
+    #[test]
+    fn gaps_go_between_partitions_and_at_the_end() {
+        let disk = 100 * 1024 * MIB;
+        // Out of order on purpose, and with a stale gap that must be thrown away.
+        let items = vec![
+            part(Kind::Data, 30 * 1024 * MIB, 10 * 1024 * MIB),
+            unallocated(MIB, 999),
+            part(Kind::Data, 10 * 1024 * MIB, 5 * 1024 * MIB),
+        ];
+        let got: Vec<(Kind, u64, u64)> = with_gaps(items, disk).iter().map(|i| (i.kind, i.offset, i.size)).collect();
+        let (g, u) = (1024 * MIB, Kind::Unallocated);
+        assert_eq!(
+            got,
+            [
+                (u, MIB, 10 * g - MIB),
+                (Kind::Data, 10 * g, 5 * g),
+                (u, 15 * g, 15 * g),
+                (Kind::Data, 30 * g, 10 * g),
+                (u, 40 * g, 60 * g),
+            ]
+        );
+    }
+
+    #[test]
+    fn small_gaps_and_the_first_mib_are_not_drawn() {
+        let disk = 10 * 1024 * MIB;
+        // Starts at 1 MiB (no gap before it), 4 MiB between the two, and 5 MiB left at the end.
+        let second = 1025 * MIB + 4 * MIB;
+        let items = vec![part(Kind::Data, MIB, 1024 * MIB), part(Kind::Data, second, disk - 5 * MIB - second)];
+        let got = with_gaps(items, disk);
+        assert!(got.iter().all(|i| i.kind != Kind::Unallocated), "{got:?}");
+        // The reserved partition Windows adds on GPT starts before the first MiB: nothing to draw before it either.
+        let msr = with_gaps(vec![part(Kind::Msr, 17_408, 16 * MIB - 17_408)], disk);
+        assert_eq!((msr[0].kind, msr[1].kind, msr[1].offset), (Kind::Msr, Kind::Unallocated, 16 * MIB));
+        // A disk with nothing on it is a single gap from 1 MiB.
+        let empty = with_gaps(Vec::new(), disk);
+        assert_eq!((empty.len(), empty[0].offset, empty[0].size), (1, MIB, disk - MIB));
+    }
+
+    #[test]
+    fn titles_follow_the_partition_list() {
+        let mut it = part(Kind::Data, MIB, MIB);
+        it.letter = Some('D');
+        it.label = "Backup".into();
+        assert_eq!(it.title(), "D: Backup(NTFS)");
+        it.letter = None;
+        assert_eq!(it.title(), "*: (NTFS)");
+        assert_eq!(part(Kind::Efi, MIB, MIB).title(), "(EFI)");
+        assert_eq!(part(Kind::Msr, MIB, MIB).title(), "(Reservada)");
+        assert_eq!(part(Kind::Recovery, MIB, MIB).title(), "(Recuperación)");
+        assert_eq!(unallocated(MIB, MIB).title(), "(Sin asignar)");
+    }
 
     #[test]
     fn sizes_use_comma_and_trim_zeros() {

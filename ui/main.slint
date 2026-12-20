@@ -9,7 +9,7 @@ import { HomePage, ClonePage, ConvertPage, RecoverPage, BootPage, CleanPage, Too
 
 export { Row, DiskItem, DiagItem, PlanState }
 
-// Fila de la vista de lista (o cabecera de disco).
+// Row of the list view (or disk header).
 component TableRow inherits Rectangle {
     in property <Row> data;
     in property <bool> selected;
@@ -45,7 +45,7 @@ component TableRow inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Partition Mann";
-    // Tamaño fijo: la ventana no se puede redimensionar ni maximizar (mínimo = máximo).
+    // Fixed size: the window can be neither resized nor maximised (minimum = maximum).
     preferred-width: 1240px;
     preferred-height: 760px;
     min-width: 1240px;
@@ -56,7 +56,7 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI";
     default-font-size: 13px;
 
-    // --- Datos que rellena Rust ---
+    // --- Data filled in by Rust ---
     in property <[Row]> rows;
     in property <[DiskItem]> disks;
     in property <[string]> pending;
@@ -76,17 +76,17 @@ export component MainWindow inherits Window {
     in property <string> reason-label: "";
     in property <string> reason-letter: "";
     in property <string> reason-split: "";
-    // Panel del disco elegido
+    // Panel of the chosen disk
     in property <bool> has-disk-selection: false;
     in property <string> dsel-title: "";
     in property <[string]> dsel-lines;
     in property <string> dsel-convert: "";
-    // Diálogo «Dividir disco» / «Crear partición»
+    // Split-disk / create-partition dialog ("Dividir disco" / "Crear partición")
     in property <PlanState> plan;
     in property <bool> apply-needs-word: false;
     in property <string> apply-warning: "";
     in-out property <string> dlg-message: "";
-    // Datos de las pantallas de bienvenida, clonar y limpiar.
+    // Data for the welcome, clone and clean-up screens.
     in property <[DiagItem]> diag;
     in property <int> diag-alerts: 0;
     in property <string> os-name: "";
@@ -97,13 +97,13 @@ export component MainWindow inherits Window {
     in property <string> sys-used: "-";
     in property <float> sys-free-frac: 0;
 
-    // --- Estado de la interfaz ---
+    // --- UI state ---
     in-out property <int> selected: -1;
     in-out property <int> selected-disk: -1;
-    // 0 gestor · 1 clonar · 2 convertidor · 3 recuperar · 4 medio de arranque · 5 limpiar · 6 herramientas · 7 bienvenida
+    // 0 manager · 1 clone · 2 converter · 3 recover · 4 boot media · 5 clean · 6 tools · 7 welcome
     in-out property <int> section: 0;
     in-out property <string> dlg-title: "";
-    in-out property <int> view: 0;          // 0 tarjetas, 1 lista
+    in-out property <int> view: 0;          // 0 cards, 1 list
     in-out property <bool> more-open: true;
     in-out property <bool> show-info: false;
     in-out property <string> dialog: "";
@@ -130,7 +130,7 @@ export component MainWindow inherits Window {
     callback apply(string);
     callback relaunch-admin();
 
-    // Muestra un aviso con título propio (las pantallas aún no implementadas lo usan).
+    // Shows a notice with its own title (the screens not implemented yet use it).
     function show-notice(title: string, message: string) {
         root.dlg-title = title;
         root.dlg-message = message;
@@ -138,7 +138,7 @@ export component MainWindow inherits Window {
     }
 
     HorizontalLayout {
-        // ---------- Menú lateral ----------
+        // ---------- Side menu ----------
         Rectangle {
             width: 236px;
             background: Theme.sidebar;
@@ -178,7 +178,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        // ---------- Zona principal ----------
+        // ---------- Main area ----------
         Rectangle {
             horizontal-stretch: 1;
             VerticalLayout {
@@ -186,7 +186,7 @@ export component MainWindow inherits Window {
                 padding-bottom: 8px;
                 spacing: 14px;
 
-                // Cabecera (solo en el gestor; las demás pantallas traen su propio título)
+                // Header (only in the manager; the other screens bring their own title)
                 if root.section == 0: Rectangle {
                     height: 36px;
                     HorizontalLayout {
@@ -215,7 +215,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Aviso de modo simulación
+                // Simulation-mode notice
                 if root.simulate && root.section == 0: Rectangle {
                     height: 40px;
                     background: Theme.accent-soft;
@@ -231,7 +231,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Aviso de modo solo lectura
+                // Read-only-mode notice
                 if !root.elevated && root.section == 0: Rectangle {
                     height: 40px;
                     background: Theme.warning-bg;
@@ -258,14 +258,14 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Contenido de la sección
+                // Section content
                 Rectangle {
                     vertical-stretch: 1;
 
                     if root.section == 0: HorizontalLayout {
                         spacing: 20px;
 
-                        // Discos: tarjetas o lista
+                        // Disks: cards or list
                         Rectangle {
                             horizontal-stretch: 1;
 
@@ -323,7 +323,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Panel de operaciones
+                        // Operations panel
                         Rectangle {
                             width: 290px;
                             ScrollView {
@@ -373,7 +373,7 @@ export component MainWindow inherits Window {
                                         }
                                         if root.show-info: InfoLines { lines: root.sel-lines; }
                                         Rectangle { height: 10px; }
-                                        // Espacio sin asignar: se divide o se crea una partición (formatear es crearla con formato).
+                                        // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
                                         if root.free-space: VerticalLayout {
                                             spacing: 2px;
                                             OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
@@ -490,7 +490,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Leyenda de colores
+                // Colour legend
                 if root.section == 0 && root.view == 0: HorizontalLayout {
                     alignment: center;
                     Rectangle {
@@ -508,7 +508,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Estado
+                // Status
                 if root.section == 0: Rectangle {
                     height: 20px;
                     Text {
@@ -524,7 +524,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ---------- Diálogos modales ----------
+    // ---------- Modal dialogs ----------
     if root.dialog != "": Rectangle {
         width: parent.width;
         height: parent.height;
@@ -614,7 +614,7 @@ export component MainWindow inherits Window {
 
         if root.dialog == "plan": PlanDialog {
             x: (parent.width - self.width) / 2;
-            // Posición fija: al desplegar las opciones avanzadas el diálogo crece hacia abajo en vez de saltar.
+            // Fixed position: when the advanced options unfold, the dialog grows downward instead of jumping.
             y: max(8px, (parent.height - 520px) / 2);
             st: root.plan;
             select(i) => { root.plan-select(i); }
@@ -637,7 +637,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ---------- Operación en curso ----------
+    // ---------- Operation in progress ----------
     if root.busy: Rectangle {
         width: parent.width;
         height: parent.height;

@@ -1,14 +1,14 @@
-//! Resumen de estado para la pantalla de bienvenida y la de limpieza.
+//! Status summary for the welcome screen and the clean-up screen.
 //!
-//! Todo se calcula con lo que ya leyó el análisis de discos: no ejecuta nada más
-//! ni escribe en ningún disco.
+//! Everything is computed from what the disk scan already read: it runs nothing else
+//! and writes to no disk.
 
 use crate::disks::{fmt_bytes, Disk, Kind, Scan};
 
-/// Por debajo de esta fracción de espacio libre se avisa en la unidad del sistema.
+/// Below this fraction of free space, a warning is shown for the system drive.
 const LOW_SPACE: f64 = 0.15;
 
-/// Una comprobación del diagnóstico: `ok == false` cuenta como alerta.
+/// One diagnostic check: `ok == false` counts as an alert.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
     pub ok: bool,
@@ -20,7 +20,7 @@ fn check(ok: bool, title: &str, detail: impl Into<String>) -> Check {
     Check { ok, title: title.into(), detail: detail.into() }
 }
 
-/// Espacio de la unidad donde está instalado Windows.
+/// Space on the drive where Windows is installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SysDrive {
     pub letter: char,
@@ -33,7 +33,7 @@ impl SysDrive {
         self.total.saturating_sub(self.free)
     }
 
-    /// Fracción libre entre 0 y 1.
+    /// Free fraction between 0 and 1.
     pub fn free_frac(&self) -> f64 {
         if self.total == 0 {
             0.0
@@ -57,7 +57,7 @@ fn is_empty_disk(d: &Disk) -> bool {
     !d.items.is_empty() && d.items.iter().all(|i| i.kind == Kind::Unallocated)
 }
 
-/// Las seis comprobaciones de la pantalla de bienvenida, siempre en el mismo orden.
+/// The six checks of the welcome screen, always in the same order.
 pub fn checks(scan: &Scan) -> Vec<Check> {
     let mut out = Vec::with_capacity(6);
 
@@ -174,7 +174,7 @@ mod tests {
         }
     }
 
-    /// Equipo sano: disco del sistema GPT con recuperación y C: con mucho espacio libre.
+    /// A healthy machine: GPT system disk with recovery, and a C: drive with plenty of free space.
     fn healthy() -> Scan {
         let sys = disk(
             0,
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn low_space_on_system_drive_is_an_alert() {
         let mut s = healthy();
-        s.disks[0].items[1].free = Some(50 << 30); // 5,5 % libre
+        s.disks[0].items[1].free = Some(50 << 30); // 5.5 % free
         assert_eq!(failing(&checks(&s)), ["Espacio en la unidad del sistema"]);
     }
 
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn sys_drive_reports_space() {
-        let d = sys_drive(&healthy()).expect("hay unidad del sistema");
+        let d = sys_drive(&healthy()).expect("there is a system drive");
         assert_eq!(d.letter, 'C');
         assert_eq!(d.used(), 300 << 30);
         assert!((d.free_frac() - 2.0 / 3.0).abs() < 1e-9);

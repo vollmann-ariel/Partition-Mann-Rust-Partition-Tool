@@ -15,21 +15,21 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 slint::include_modules!();
 
-/// Estado de la aplicación, compartido entre la interfaz y los hilos de trabajo.
+/// Application state, shared between the UI and the worker threads.
 #[derive(Default)]
 struct State {
     scan: Option<Scan>,
-    /// Para cada fila de la tabla: (índice de disco, índice de elemento). `None` en las cabeceras.
+    /// For each table row: (disk index, item index). `None` on the disk headers.
     index: Vec<Option<(usize, usize)>>,
-    /// Partición seleccionada: (número de disco, offset). Sobrevive a las actualizaciones.
+    /// Selected partition: (disk number, offset). Survives refreshes.
     selected: Option<(u32, u64)>,
-    /// Disco elegido pulsando su cabecera (número de disco). Excluye a `selected`.
+    /// Disk chosen by clicking its header (disk number). Mutually exclusive with `selected`.
     selected_disk: Option<u32>,
-    /// Diálogo «Dividir disco» / «Crear partición» abierto.
+    /// The split-disk / create-partition dialog ("Dividir disco" / "Crear partición"), when open.
     plan: Option<PlanSession>,
     pending: Vec<QueuedOp>,
     undone: Vec<QueuedOp>,
-    /// `--simulate`: se valida todo contra los discos reales pero no se ejecuta ninguna escritura.
+    /// `--simulate`: everything is validated against the real disks but no write is executed.
     dry_run: bool,
 }
 
@@ -62,7 +62,7 @@ fn strings<I: IntoIterator<Item = String>>(it: I) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(it.into_iter().map(SharedString::from).collect::<Vec<_>>()))
 }
 
-// ---------------------------------------------------------------- vista
+// ---------------------------------------------------------------- view
 
 fn kind_text(it: &Item) -> &'static str {
     match it.kind {
@@ -76,7 +76,7 @@ fn kind_text(it: &Item) -> &'static str {
     }
 }
 
-/// Color de la barra: 0 primaria (azul), 1 lógica (verde), 2 sin asignar (cuadriculado).
+/// Bar colour: 0 primary (blue), 1 logical (green), 2 unallocated (checkered).
 fn tone(k: Kind) -> i32 {
     match k {
         Kind::Logical => 1,
@@ -85,7 +85,7 @@ fn tone(k: Kind) -> i32 {
     }
 }
 
-/// Nombre corto de la partición: "D: Backup(NTFS)", "(EFI)", "(Sin asignar)".
+/// Short partition name: "D: Backup(NTFS)", "(EFI)", "(Sin asignar)".
 fn item_title(it: &Item) -> String {
     match (it.kind, it.letter) {
         (Kind::Unallocated, _) => "(Sin asignar)".into(),
@@ -97,7 +97,7 @@ fn item_title(it: &Item) -> String {
     }
 }
 
-/// Título del panel de operaciones: "Unidad (C:)".
+/// Title of the operations panel: "Unidad (C:)".
 fn sel_title(disk: &Disk, it: &Item) -> String {
     match (it.kind, it.letter, it.number) {
         (Kind::Unallocated, _, _) => "Espacio sin asignar".into(),
@@ -131,7 +131,7 @@ fn item_row(disk: &Disk, di: usize, it: &Item, id: i32) -> Row {
         status: status_text(it).into(),
         weight: (it.size as f64 / disk.size.max(1) as f64) as f32,
         used_frac: match (it.kind, it.used(), it.size) {
-            (Kind::Msr, _, _) => 1.0, // la partición reservada está ocupada por definición
+            (Kind::Msr, _, _) => 1.0, // the reserved partition counts as full by definition
             (_, Some(u), s) if s > 0 => (u as f64 / s as f64).clamp(0.0, 1.0) as f32,
             _ => 0.0,
         },
@@ -171,7 +171,7 @@ fn build_models(scan: &Scan) -> Models {
     (rows, maps, index)
 }
 
-/// Vuelca todo el estado a la ventana.
+/// Pushes the whole state to the window.
 fn sync(ui: &MainWindow, st: &mut State) {
     let (rows, maps, index) = st.scan.as_ref().map(build_models).unwrap_or_default();
     st.index = index;
@@ -188,7 +188,7 @@ fn sync(ui: &MainWindow, st: &mut State) {
     sync_pages(ui, st.scan.as_ref());
 }
 
-/// Datos de las pantallas de bienvenida, clonar y limpiar (todo sale del último análisis).
+/// Data for the welcome, clone and clean-up screens (all of it comes from the latest scan).
 fn sync_pages(ui: &MainWindow, scan: Option<&Scan>) {
     let Some(scan) = scan else { return };
     let list = diag::checks(scan);
@@ -212,7 +212,7 @@ fn sync_pages(ui: &MainWindow, scan: Option<&Scan>) {
     }
 }
 
-/// Datos del panel de un disco elegido por su cabecera.
+/// Data for the panel of a disk chosen by its header.
 fn disk_lines(disk: &Disk) -> Vec<String> {
     let free: u64 = disk.items.iter().filter(|i| i.kind == Kind::Unallocated).map(|i| i.size).sum();
     let state = if disk.offline {
@@ -239,7 +239,7 @@ fn disk_lines(disk: &Disk) -> Vec<String> {
     lines
 }
 
-/// Actualiza el panel de operaciones según el disco o la partición seleccionados.
+/// Updates the operations panel according to the selected disk or partition.
 fn sync_selection(ui: &MainWindow, st: &State) {
     ui.set_has_disk_selection(false);
     let Some(scan) = st.scan.as_ref() else {
@@ -297,10 +297,10 @@ fn sync_selection(ui: &MainWindow, st: &State) {
     ui.set_has_selection(true);
 }
 
-// ---------------------------------------------------------------- particiones nuevas
+// ---------------------------------------------------------------- new partitions
 
-/// Por qué no se pueden crear particiones ahora mismo en este disco (o en el hueco `prefer`).
-/// `None` si se puede.
+/// Why partitions cannot be created right now on this disk (or in the `prefer` gap).
+/// `None` if they can.
 fn plan_blocker(scan: &Scan, pending: &[QueuedOp], disk: &Disk, prefer: Option<u64>) -> Option<String> {
     ops::check_create_disk(scan, disk)
         .err()
@@ -311,14 +311,15 @@ fn plan_blocker(scan: &Scan, pending: &[QueuedOp], disk: &Disk, prefer: Option<u
         .or_else(|| plan::find_area(disk, prefer).err())
 }
 
-/// Diálogo «Dividir disco» (varias particiones) o «Crear partición» (una): es el mismo,
-/// solo cambia `multi`. Guarda la zona libre elegida, el plan y la partición que se edita.
+/// The split-disk dialog ("Dividir disco", several partitions) or the create-partition one
+/// ("Crear partición", a single partition): it is the same dialog, only `multi` differs.
+/// Holds the chosen free area, the plan and the partition being edited.
 struct PlanSession {
     multi: bool,
     area: plan::Area,
     plan: plan::Plan,
     sel: usize,
-    /// Motivo por el que falló el último «Aceptar»; se borra al editar cualquier campo.
+    /// Reason the last "Aceptar" (OK) failed; cleared when any field is edited.
     error: String,
 }
 
@@ -333,8 +334,8 @@ impl PlanSession {
         Ok(PlanSession { multi, area, plan, sel: 0, error: String::new() })
     }
 
-    /// La operación que se pondrá en la cola al aceptar. Falla si el plan no es válido, si
-    /// choca con la cola o si ya no cuadra con el estado actual de los discos.
+    /// The operation that will be put in the queue on accepting. Fails if the plan is not valid, if
+    /// it clashes with the queue, or if it no longer matches the current state of the disks.
     fn to_op(&self, scan: &Scan, pending: &[QueuedOp]) -> Result<QueuedOp, String> {
         let disk = scan.disks.iter().find(|d| d.number == self.area.disk).ok_or("El disco ya no existe.")?;
         let op = QueuedOp::create(disk.number, self.plan.to_spec(&self.area, disk)?);
@@ -343,12 +344,12 @@ impl PlanSession {
         Ok(op)
     }
 
-    /// Partición que se está editando (siempre hay al menos una).
+    /// The partition being edited (there is always at least one).
     fn selected(&self) -> usize {
         self.sel.min(self.plan.count() - 1)
     }
 
-    /// Aplica lo que el usuario escribió o eligió en un campo.
+    /// Applies what the user typed or chose in a field.
     fn set_field(&mut self, field: &str, value: &str) {
         let i = self.selected();
         let v = value.trim();
@@ -379,8 +380,8 @@ impl PlanSession {
                 }
             }
             "letter" => {
-                // Una sola letra con «:» opcional («H», «h:») o «Ninguna»; lo demás se ignora.
-                // (Mirar solo el primer carácter confundía «Ninguna» con la letra N.)
+                // A single letter with an optional ":" ("H", "h:") or "Ninguna" (none); anything else is ignored.
+                // (Looking only at the first character mistook "Ninguna" for the letter N.)
                 let mut chars = v.trim_end_matches(':').chars();
                 match (chars.next(), chars.next()) {
                     (Some(c), None) if c.is_ascii_alphabetic() => self.plan.set_letter(i, Some(c.to_ascii_uppercase())),
@@ -405,7 +406,7 @@ impl PlanSession {
         self.sel = self.selected();
     }
 
-    /// Flechas de los campos numéricos: `dir` positivo suma, negativo resta.
+    /// Arrows of the numeric fields: a positive `dir` adds, a negative one subtracts.
     fn step(&mut self, field: &str, dir: i32) {
         let i = self.selected();
         let by = plan::step_for(self.plan.total);
@@ -423,7 +424,7 @@ impl PlanSession {
         self.sel = self.selected();
     }
 
-    /// Arrastre sobre la barra: `frac` es la posición del puntero dentro del tramo editable (0 a 1).
+    /// Drag over the bar: `frac` is the pointer position within the editable span (0 to 1).
     fn drag(&mut self, mode: &str, frac: f32) {
         let i = self.selected();
         let (lo, hi) = (self.plan.lo(i), self.plan.hi(i));
@@ -441,7 +442,7 @@ impl PlanSession {
     }
 }
 
-/// Qué disco y qué hueco se reparten: el disco elegido (el hueco mayor) o el hueco seleccionado.
+/// Which disk and which gap get divided: the chosen disk (its largest gap) or the selected gap.
 fn start_plan(st: &State, row: i32, multi: bool) -> Result<PlanSession, String> {
     let scan = st.scan.as_ref().ok_or("Aún no se han leído los discos.")?;
     let (disk, prefer) = match (st.selected_disk, st.item(row)) {
@@ -453,7 +454,7 @@ fn start_plan(st: &State, row: i32, multi: bool) -> Result<PlanSession, String> 
     PlanSession::new(scan, disk, prefer, multi, &st.pending)
 }
 
-/// Todo lo que pinta el diálogo, calculado a partir de la sesión.
+/// Everything the dialog draws, computed from the session.
 fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
     let Some(disk) = scan.disks.iter().find(|d| d.number == s.area.disk) else {
         return PlanState::default();
@@ -463,7 +464,7 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
     let p = &plan.parts[i];
     let weight = |bytes: u64| (bytes as f64 / disk.size.max(1) as f64) as f32;
 
-    // Tira del disco: lo que ya hay antes de la zona, el plan y lo que hay después.
+    // Disk strip: what already exists before the area, the plan, and what comes after.
     let existing = |it: &Item| {
         let mut row = item_row(disk, 0, it, -1);
         row.locked = it.kind != Kind::Unallocated;
@@ -497,9 +498,9 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
     }
     cells.extend(disk.items.iter().filter(|it| it.offset >= area_end).map(&existing));
 
-    // Tramo en el que se puede mover la partición elegida.
+    // Span in which the chosen partition can move.
     let range = (plan.hi(i) - plan.lo(i)).max(1) as f64;
-    // Lo que impide aceptar: el plan (tamaños, formatos…) o algo que aún no se puede aplicar de verdad.
+    // What prevents accepting: the plan (sizes, formats...) or something that cannot really be applied yet.
     let spec = plan.to_spec(&s.area, disk);
     let issue = if s.error.is_empty() { spec.as_ref().err().cloned().unwrap_or_default() } else { s.error.clone() };
     let disk_style = Style::of_disk(&disk.style);
@@ -564,7 +565,7 @@ fn push_plan(ui: &MainWindow, st: &State) {
     }
 }
 
-/// Aplica un cambio al diálogo de particiones y lo vuelve a pintar.
+/// Applies a change to the partitions dialog and redraws it.
 fn edit_plan(ui: &MainWindow, shared: &Shared, change: impl FnOnce(&mut PlanSession)) {
     let mut st = lock(shared);
     if let Some(s) = st.plan.as_mut() {
@@ -574,7 +575,7 @@ fn edit_plan(ui: &MainWindow, shared: &Shared, change: impl FnOnce(&mut PlanSess
     push_plan(ui, &st);
 }
 
-// ---------------------------------------------------------------- acciones
+// ---------------------------------------------------------------- actions
 
 fn start_refresh(ui: &MainWindow, shared: &Shared) {
     ui.set_busy(true);
@@ -633,7 +634,7 @@ fn build_op(st: &State, id: i32, kind: &str, a: &str, b: &str) -> Result<QueuedO
     Ok(QueuedOp { disk: disk.number, part, size: it.size, letter, kind })
 }
 
-/// Comprueba toda la cola contra un análisis nuevo y, solo si todo cuadra, la ejecuta.
+/// Checks the whole queue against a fresh scan and, only if everything matches, runs it.
 fn run_batch(list: &[QueuedOp], weak: &slint::Weak<MainWindow>, dry_run: bool) -> Result<usize, String> {
     let fresh = disks::scan()?;
     for op in list {
@@ -798,7 +799,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_dlg_error(format!("Escribe {} para confirmar.", ops::CONFIRM_WORD).into());
                 return;
             }
-            // La cola se vacía ya: así una operación nunca puede ejecutarse dos veces.
+            // The queue is emptied right here, so an operation can never run twice.
             let list = std::mem::take(&mut st.pending);
             st.undone.clear();
             sync(&ui, &mut st);
@@ -922,7 +923,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = weak.unwrap();
             let mut st = lock(&shared);
             let (Some(scan), Some(s)) = (st.scan.as_ref(), st.plan.as_ref()) else { return };
-            // Nada se escribe aquí: la operación solo entra en la cola, y se ejecuta con «Aplicar».
+            // Nothing is written here: the operation only enters the queue, and runs with "Aplicar" (Apply).
             match s.to_op(scan, &st.pending) {
                 Ok(op) => {
                     ui.set_status(format!("En cola: {}", op.describe()).into());
@@ -1010,7 +1011,7 @@ mod tests {
         assert_eq!((split.plan.count(), split.title()), (2, "Dividir disco"));
         let create = session(false);
         assert_eq!((create.plan.count(), create.title()), (1, "Crear partición"));
-        // Las letras salen de las libres del sistema (C, D y F están ocupadas).
+        // The letters come from the system's free ones (C, D and F are taken).
         assert_eq!(split.plan.parts.iter().map(|p| p.letter).collect::<Vec<_>>(), [Some('E'), Some('G')]);
     }
 
@@ -1037,13 +1038,13 @@ mod tests {
     #[test]
     fn letters_labels_formats_and_clusters() {
         let mut s = session(true);
-        s.set_field("letter", "g:"); // ya la usa la segunda partición
+        s.set_field("letter", "g:"); // already used by the second partition
         assert_eq!(s.plan.parts[0].letter, Some('E'));
         s.set_field("letter", "H:");
         assert_eq!(s.plan.parts[0].letter, Some('H'));
         s.set_field("letter", "Ninguna");
         assert_eq!(s.plan.parts[0].letter, None);
-        s.set_field("letter", "Zeta"); // una palabra no es una letra
+        s.set_field("letter", "Zeta"); // a word is not a letter
         s.set_field("letter", "9:");
         assert_eq!(s.plan.parts[0].letter, None);
         s.set_field("fs", "FAT32");
@@ -1056,7 +1057,7 @@ mod tests {
         assert_eq!(s.plan.parts[0].cluster, 65536);
         s.set_field("cluster", "3 KB");
         assert_eq!(s.plan.parts[0].cluster, 65536);
-        // Se edita siempre la partición elegida.
+        // The chosen partition is always the one being edited.
         s.sel = 1;
         s.set_field("label", "Otra");
         assert_eq!((s.plan.parts[0].label.as_str(), s.plan.parts[1].label.as_str()), ("Datos", "Otra"));
@@ -1072,7 +1073,7 @@ mod tests {
 
         let mut create = session(false);
         create.set_field("style", "MBR");
-        assert_eq!(create.plan.style, Style::Gpt, "al crear una partición no se toca la tabla");
+        assert_eq!(create.plan.style, Style::Gpt, "creating a partition does not touch the table");
 
         let used = disk(vec![
             item(Kind::Data, MIB, 10 * GIB),
@@ -1080,7 +1081,7 @@ mod tests {
         ]);
         let mut s = PlanSession::new(&scan(vec![]), &used, None, true, &[]).unwrap();
         s.set_field("style", "MBR");
-        assert_eq!(s.plan.style, Style::Gpt, "un disco con particiones no cambia de estilo");
+        assert_eq!(s.plan.style, Style::Gpt, "a disk with partitions does not change style");
     }
 
     #[test]
@@ -1091,7 +1092,7 @@ mod tests {
         for _ in 0..5 {
             s.step("count", -1);
         }
-        assert_eq!(s.plan.count(), 1, "nunca baja de una");
+        assert_eq!(s.plan.count(), 1, "never goes below one");
         let size = s.plan.parts[0].size;
         s.step("size", -1);
         assert_eq!(s.plan.parts[0].size, size - GIB);
@@ -1106,7 +1107,7 @@ mod tests {
         let size = s.plan.parts[0].size;
         s.drag("body", 0.0);
         assert_eq!((s.plan.parts[0].start, s.plan.parts[0].size), (0, size));
-        s.drag("body", 2.0); // fuera de rango: se queda en el borde
+        s.drag("body", 2.0); // out of range: stays at the edge
         assert_eq!(s.plan.end(0), total);
         s.drag("raro", 0.3);
         assert_eq!(s.plan.end(0), total);
@@ -1120,7 +1121,7 @@ mod tests {
         s.set_field("count", "1");
         assert_eq!(s.sel, 0);
         s.sel = 9;
-        assert_eq!(s.selected(), 0, "un índice fuera de rango no rompe nada");
+        assert_eq!(s.selected(), 0, "an out-of-range index breaks nothing");
     }
 
     #[test]
@@ -1129,11 +1130,11 @@ mod tests {
         let mut s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
         s.set_field("label", "Datos");
         let op = s.to_op(&sc, &[]).unwrap();
-        let OpKind::Create(spec) = &op.kind else { panic!("tenía que ser una creación") };
-        assert_eq!((op.disk, op.part), (0, 0), "no apunta a ninguna partición existente");
+        let OpKind::Create(spec) = &op.kind else { panic!("it had to be a creation") };
+        assert_eq!((op.disk, op.part), (0, 0), "does not point at any existing partition");
         assert!(op.is_destructive());
         assert_eq!(spec.volumes.len(), 2);
-        // Posiciones absolutas: el hueco empieza en 1 MiB y se reparte entero, una partición tras otra.
+        // Absolute positions: the gap starts at 1 MiB and is divided entirely, one partition after another.
         assert_eq!(spec.volumes[0].offset, MIB);
         assert_eq!(spec.volumes[1].offset, spec.volumes[0].offset + spec.volumes[0].size);
         assert_eq!((spec.volumes[0].label.as_str(), spec.volumes[0].letter), ("Datos", Some('E')));
@@ -1147,12 +1148,12 @@ mod tests {
         let s = PlanSession::new(&sc, &sc.disks[0], None, false, &[]).unwrap();
         let first = s.to_op(&sc, &[]).unwrap();
         let queue = std::slice::from_ref(&first);
-        // Una segunda creación en el mismo disco no entra mientras la primera siga en la cola...
+        // A second creation on the same disk is not accepted while the first is still in the queue...
         assert!(s.to_op(&sc, queue).unwrap_err().contains("pendiente"));
-        // ...y el diálogo ni siquiera se abre.
+        // ...and the dialog does not even open.
         assert!(PlanSession::new(&sc, &sc.disks[0], None, false, queue).is_err());
         assert!(plan_blocker(&sc, queue, &sc.disks[0], None).is_some());
-        // La letra reservada por la cola ya no se ofrece.
+        // The letter reserved by the queue is no longer offered.
         assert!(!ops::free_letters(&sc, queue).contains(&'E'));
     }
 
@@ -1172,14 +1173,14 @@ mod tests {
         let sc = scan(vec![empty_disk()]);
         let mut s = PlanSession::new(&sc, &sc.disks[0], None, true, &[]).unwrap();
         assert!(plan_state(&sc, &s).can_accept);
-        // Lógica en MBR: el diseño es válido, pero todavía no se puede escribir de verdad.
+        // Logical on MBR: the layout is valid, but it cannot really be written yet.
         s.set_field("style", "MBR");
         s.set_field("kind", "Lógica");
         let state = plan_state(&sc, &s);
         assert!(!state.can_accept);
         assert!(state.issue.contains("lógicas"), "{}", state.issue);
         assert!(s.to_op(&sc, &[]).unwrap_err().contains("lógicas"));
-        // Un error al aceptar se muestra en el diálogo hasta que se edita algo.
+        // An error on accepting is shown in the dialog until something is edited.
         s.set_field("kind", "Primaria");
         s.error = "El disco cambió.".into();
         assert_eq!(plan_state(&sc, &s).issue, "El disco cambió.");
@@ -1210,15 +1211,15 @@ mod tests {
         let mut st = State { scan: Some(scan(vec![two_blocks])), ..State::default() };
         st.index = vec![None, Some((0, 0)), Some((0, 1)), Some((0, 2))];
 
-        // Sin elegir nada no se sabe qué dividir.
+        // With nothing chosen it is not known what to split.
         assert!(start_plan(&st, -1, true).is_err());
-        // Un disco elegido: se reparte su mayor hueco.
+        // A chosen disk: its largest gap is divided.
         st.selected_disk = Some(0);
         assert_eq!(start_plan(&st, -1, true).unwrap().area.raw_offset, 12 * GIB + MIB);
-        // Un hueco elegido: ese, aunque sea el menor.
+        // A chosen gap: that one, even if it is the smallest.
         st.selected_disk = None;
         assert_eq!(start_plan(&st, 1, false).unwrap().area.raw_offset, MIB);
-        // Una partición con datos no se puede dividir: se cae al mayor hueco del disco.
+        // A partition holding data cannot be split: it falls back to the disk's largest gap.
         assert_eq!(start_plan(&st, 2, true).unwrap().area.raw_offset, 12 * GIB + MIB);
     }
 }

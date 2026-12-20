@@ -5,7 +5,7 @@ import { Glyph, GlyphSlot, ModalCard } from "components.slint";
 import { PartCell } from "disk-widgets.slint";
 import { Select, Stepper, TextField, FieldRow } from "inputs.slint";
 
-// Asa para arrastrar un borde de la partición.
+// Handle for dragging an edge of the partition.
 component Handle inherits Rectangle {
     width: 16px;
     height: 34px;
@@ -22,16 +22,16 @@ component Handle inherits Rectangle {
     }
 }
 
-// Barra del tramo en el que se puede mover la partición elegida: lo rayado es espacio libre que
-// queda sin asignar. Se arrastra un borde (cambia el tamaño) o el centro (la mueve).
-// `before` y `size` son fracciones de todo el tramo; lo que falta hasta 1 es el hueco de después.
+// Bar of the span in which the chosen partition can move: the hatched part is free space that
+// stays unallocated. An edge is dragged (changes the size) or the centre (moves it).
+// `before` and `size` are fractions of the whole span; what is missing up to 1 is the gap after it.
 component EdgeBar inherits Rectangle {
     in property <bool> enabled: true;
     in property <float> before;
     in property <float> size;
     in property <string> title;
     in property <string> size-text;
-    // Modo ("left", "right" o "body") y posición del puntero como fracción de todo el tramo.
+    // Mode ("left", "right" or "body") and pointer position as a fraction of the whole span.
     callback drag(string, float);
 
     private property <length> pad: 12px;
@@ -73,7 +73,7 @@ component EdgeBar inherits Rectangle {
         border-color: Theme.accent;
         background: Theme.card;
         clip: true;
-        // Si la partición es muy estrecha, los textos no caben: se ocultan.
+        // If the partition is very narrow, the texts do not fit: they are hidden.
         if root.right-x - root.left-x > 72px: VerticalLayout {
             padding: 10px;
             padding-left: 14px;
@@ -90,7 +90,7 @@ component EdgeBar inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         property <string> mode: "";
-        // Dónde se agarró la partición por el centro, como fracción desde su inicio.
+        // Where the partition was grabbed by its centre, as a fraction from its start.
         property <float> grab: 0;
         mouse-cursor: self.mode == "body" ? MouseCursor.grabbing
             : self.mode != "" ? MouseCursor.ew-resize
@@ -127,9 +127,9 @@ component EdgeBar inherits Rectangle {
     }
 }
 
-// Diálogo para repartir un bloque de espacio sin asignar entre una o varias particiones nuevas.
-// Sirve para «Dividir disco» (varias; `st.multi`) y para «Crear partición» (una): solo cambia la fila
-// superior, que en el segundo caso no existe. Todo lo calcula Rust y llega ya hecho en `st`.
+// Dialog to divide a block of unallocated space among one or several new partitions.
+// It serves for "Dividir disco" (several; `st.multi`) and for "Crear partición" (one): only the top
+// row changes, which does not exist in the second case. Rust computes everything and it arrives ready-made in `st`.
 export component PlanDialog inherits ModalCard {
     in property <PlanState> st;
     in-out property <bool> advanced: false;
@@ -144,7 +144,7 @@ export component PlanDialog inherits ModalCard {
     closable: true;
     help-text: "Arrastra los bordes de la partición para cambiar su tamaño, o su centro para moverla; también puedes escribir los valores. Lo rayado es espacio que queda sin asignar. Si hay varias, pulsa una en la tira del disco para editarla. «Aceptar» no escribe nada todavía: añade la operación a la cola, y se ejecuta en el disco al pulsar «Aplicar».";
 
-    // Cuántas particiones y con qué tipo de tabla (solo al dividir).
+    // How many partitions and with which table type (only when splitting).
     if root.st.multi: HorizontalLayout {
         spacing: 8px;
         height: 30px;
@@ -182,7 +182,7 @@ export component PlanDialog inherits ModalCard {
         color: Theme.text;
     }
 
-    // Tira del disco: lo que ya hay, las particiones nuevas y los huecos.
+    // Disk strip: what already exists, the new partitions and the gaps.
     Rectangle {
         height: 80px;
         background: Theme.bg;
@@ -230,7 +230,7 @@ export component PlanDialog inherits ModalCard {
         drag(m, f) => { root.drag(m, f); }
     }
 
-    // Datos de la partición elegida.
+    // Data of the chosen partition.
     HorizontalLayout {
         spacing: 28px;
         VerticalLayout {

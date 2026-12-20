@@ -2,19 +2,19 @@ import { Theme } from "theme.slint";
 import { Row, DiskItem } from "types.slint";
 import { GlyphSlot } from "components.slint";
 
-// Partición dentro de la tarjeta de un disco: barra de uso, nombre y tamaño.
+// Partition inside a disk's card: usage bar, name and size.
 export component PartCell inherits Rectangle {
     in property <Row> part;
     in property <bool> selected;
-    // Falso cuando la tarjeta que la contiene es la que reacciona al ratón (p. ej. al elegir un disco).
+    // False when the card that contains it is the one reacting to the mouse (e.g. when choosing a disk).
     in property <bool> interactive: true;
-    // Celdas más estrechas, para las tiras con muchas particiones (diálogo de particiones nuevas).
+    // Narrower cells, for strips with many partitions (new-partitions dialog).
     in property <bool> compact: false;
     callback clicked();
     horizontal-stretch: root.part.weight * 100;
     preferred-width: 0px;
     min-width: root.compact ? (root.part.tone == 2 ? 36px : 60px) : 78px;
-    // Las particiones que ya existen y no se tocan se ven apagadas.
+    // Partitions that already exist and are left untouched look dimmed.
     opacity: root.part.locked ? 0.55 : 1;
     border-radius: 6px;
     border-width: 2px;
@@ -65,7 +65,7 @@ export component PartCell inherits Rectangle {
     }
 }
 
-// Tarjeta de un disco con todas sus particiones.
+// Card of a disk with all its partitions.
 export component DiskCard inherits Rectangle {
     in property <DiskItem> disk;
     in property <int> selected;
@@ -83,7 +83,7 @@ export component DiskCard inherits Rectangle {
         padding-left: 18px;
         padding-right: 18px;
         spacing: 8px;
-        // Cabecera: al pulsarla se elige el disco entero.
+        // Header: clicking it chooses the whole disk.
         Rectangle {
             height: 26px;
             border-radius: 5px;

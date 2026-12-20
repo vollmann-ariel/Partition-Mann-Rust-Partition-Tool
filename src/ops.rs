@@ -1,15 +1,15 @@
-//! Operaciones reales sobre discos y volúmenes, con sus protecciones.
+//! Real operations on disks and volumes, with their safeguards.
 //!
-//! Reglas de seguridad:
-//! * Formatear, cambiar etiqueta o letra: solo volúmenes con letra de unidad que no sean de
-//!   sistema/arranque, ni la unidad de Windows, ni la unidad desde la que corre esta aplicación.
-//! * Crear particiones: solo dentro de espacio sin asignar y nunca en el disco de Windows.
-//!   Ninguna orden de este módulo borra particiones ni limpia un disco.
-//! * Cada operación se identifica contra un análisis (disco: nombre, serie y tamaño; partición:
-//!   número, tamaño y letra) y se vuelve a comprobar contra uno nuevo justo antes de ejecutarla.
-//! * Los valores del usuario viajan por variables de entorno, nunca dentro del script.
-//! * Después de ejecutar se hace otro análisis y se comprueba que Windows dejó lo pedido: hay
-//!   valores que ignora sin dar error (una etiqueta demasiado larga queda vacía).
+//! Safety rules:
+//! * Formatting, changing a label or a letter: only volumes with a drive letter that are not
+//!   system/boot, not the Windows drive, and not the drive this application runs from.
+//! * Creating partitions: only inside unallocated space and never on the Windows disk.
+//!   No command in this module deletes partitions or cleans a disk.
+//! * Each operation is identified against a scan (disk: name, serial and size; partition:
+//!   number, size and letter) and checked again against a fresh one right before running it.
+//! * The user's values travel through environment variables, never inside the script.
+//! * After running, another scan is made to check that Windows left what was asked: there
+//!   are values it ignores without raising an error (a label that is too long ends up empty).
 
 use crate::disks::{fmt_bytes, run_powershell, Disk, Item, Kind, Scan};
 use crate::plan::{self, Style, MIB};
@@ -17,7 +17,7 @@ use crate::plan::{self, Style, MIB};
 pub const FS_LIST: [&str; 3] = ["NTFS", "exFAT", "FAT32"];
 pub const CONFIRM_WORD: &str = "FORMATEAR";
 
-/// Partición nueva dentro de un hueco libre. La posición es absoluta (bytes desde el inicio del disco).
+/// A new partition inside a free gap. The position is absolute (bytes from the start of the disk).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewVolume {
     pub offset: u64,
@@ -25,21 +25,21 @@ pub struct NewVolume {
     pub letter: Option<char>,
     pub label: String,
     pub fs: String,
-    /// Bytes por clúster; 0 = lo decide Windows.
+    /// Bytes per cluster; 0 = Windows decides.
     pub cluster: u32,
 }
 
-/// Crear una o varias particiones, con formato, dentro de un hueco sin asignar.
+/// Create one or several partitions, formatted, inside an unallocated gap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateSpec {
-    /// Cómo se reconoce el disco (su número puede cambiar): nombre, serie y tamaño.
+    /// How the disk is recognised (its number can change): name, serial and size.
     pub disk_name: String,
     pub disk_serial: String,
     pub disk_size: u64,
-    /// Estilo de tabla que tenía el disco al planear ("GPT", "MBR" o "RAW") y el que debe tener al crear.
+    /// Table style the disk had when planning ("GPT", "MBR" or "RAW") and the one it must have when creating.
     pub disk_style: String,
     pub style: Style,
-    /// El hueco libre elegido, tal como salió del análisis.
+    /// The chosen free gap, exactly as it came out of the scan.
     pub gap_offset: u64,
     pub gap_size: u64,
     pub volumes: Vec<NewVolume>,
@@ -56,16 +56,16 @@ pub enum OpKind {
 #[derive(Clone, Debug)]
 pub struct QueuedOp {
     pub disk: u32,
-    /// Número de partición; 0 si la operación crea particiones (aún no existen).
+    /// Partition number; 0 if the operation creates partitions (they do not exist yet).
     pub part: u32,
     pub size: u64,
-    /// Letra actual del volumen; `'\0'` si la operación crea particiones.
+    /// Current letter of the volume; `'\0'` if the operation creates partitions.
     pub letter: char,
     pub kind: OpKind,
 }
 
 impl QueuedOp {
-    /// Operación de crear particiones: no apunta a ninguna partición existente.
+    /// Operation that creates partitions: it points at no existing partition.
     pub fn create(disk: u32, spec: CreateSpec) -> QueuedOp {
         QueuedOp { disk, part: 0, size: spec.gap_size, letter: '\0', kind: OpKind::Create(spec) }
     }
@@ -93,12 +93,12 @@ impl QueuedOp {
         }
     }
 
-    /// Pide escribir la palabra de confirmación: formatea, y por tanto escribe sobre el disco.
+    /// Requires typing the confirmation word: it formats, and therefore writes over the disk.
     pub fn is_destructive(&self) -> bool {
         matches!(self.kind, OpKind::Format { .. } | OpKind::Create(_))
     }
 
-    /// ¿Reserva esta operación la letra `c` para sí?
+    /// Does this operation claim the letter `c` for itself?
     fn claims_letter(&self, c: char) -> bool {
         match &self.kind {
             OpKind::Letter { new } => *new == c,
@@ -108,7 +108,7 @@ impl QueuedOp {
     }
 }
 
-/// Aviso que se muestra al aplicar la cola, según lo que haya en ella.
+/// Warning shown when applying the queue, depending on what it contains.
 pub fn apply_warning(pending: &[QueuedOp]) -> &'static str {
     if pending.iter().any(|o| matches!(o.kind, OpKind::Format { .. })) {
         "Hay operaciones que borran datos de forma irreversible. Escribe FORMATEAR para confirmar."
@@ -119,7 +119,7 @@ pub fn apply_warning(pending: &[QueuedOp]) -> &'static str {
     }
 }
 
-// ---------------------------------------------------------------- protecciones
+// ---------------------------------------------------------------- safeguards
 
 fn base_check(disk: &Disk, it: &Item) -> Result<char, String> {
     if it.kind == Kind::Unallocated || it.number.is_none() {
@@ -165,7 +165,7 @@ pub fn check_letter(scan: &Scan, disk: &Disk, it: &Item) -> Result<(), String> {
     protected_check(scan, it, letter)
 }
 
-/// ¿Se pueden crear particiones en este disco? Nunca en el de Windows ni en uno sin conexión o de solo lectura.
+/// Can partitions be created on this disk? Never on the Windows one, nor on one that is offline or read-only.
 pub fn check_create_disk(scan: &Scan, disk: &Disk) -> Result<(), String> {
     if disk.offline || disk.read_only {
         return Err("El disco está sin conexión o es de solo lectura.".into());
@@ -178,8 +178,8 @@ pub fn check_create_disk(scan: &Scan, disk: &Disk) -> Result<(), String> {
     Ok(())
 }
 
-/// ¿Choca la operación nueva con lo que ya está en la cola? Dos creaciones en el mismo disco se
-/// solaparían, y una letra no puede reservarse dos veces.
+/// Does the new operation clash with what is already in the queue? Two creations on the same disk
+/// would overlap, and a letter cannot be reserved twice.
 pub fn check_queue(pending: &[QueuedOp], new: &QueuedOp) -> Result<(), String> {
     if let OpKind::Create(spec) = &new.kind {
         if pending.iter().any(|o| o.disk == new.disk && matches!(o.kind, OpKind::Create(_))) {
@@ -194,7 +194,7 @@ pub fn check_queue(pending: &[QueuedOp], new: &QueuedOp) -> Result<(), String> {
     Ok(())
 }
 
-/// Letras libres que se pueden asignar (D–Z), descontando las ya reservadas en la cola.
+/// Free letters that can be assigned (D-Z), minus those already reserved in the queue.
 pub fn free_letters(scan: &Scan, pending: &[QueuedOp]) -> Vec<char> {
     ('D'..='Z')
         .filter(|c| !scan.used_letters.contains(c))
@@ -202,8 +202,8 @@ pub fn free_letters(scan: &Scan, pending: &[QueuedOp]) -> Vec<char> {
         .collect()
 }
 
-/// Etiqueta de volumen: FAT32 y exFAT guardan 11 caracteres como máximo y NTFS 32. Si es más larga,
-/// Windows no da error: formatea y deja la etiqueta vacía (comprobado en un disco real con exFAT).
+/// Volume label: FAT32 and exFAT store at most 11 characters and NTFS 32. If it is longer,
+/// Windows does not raise an error: it formats and leaves the label empty (checked on a real disk with exFAT).
 pub fn validate_label(fs: &str, label: &str) -> Result<(), String> {
     let label = label.trim();
     let max = match fs.to_ascii_uppercase().as_str() {
@@ -230,8 +230,8 @@ pub fn find(scan: &Scan, disk: u32, part: u32) -> Option<(&Disk, &Item)> {
 }
 
 impl CreateSpec {
-    /// Forma del plan, sin mirar ningún disco: cuántas particiones, que estén ordenadas, sin
-    /// solaparse, alineadas, con formato, etiqueta, clúster y letras válidos.
+    /// Shape of the plan, without looking at any disk: how many partitions, that they are ordered, do not
+    /// overlap, are aligned, and have a valid format, label, cluster size and letters.
     fn check_layout(&self) -> Result<(), String> {
         let bad = |what: &str| Err(format!("Plan de particiones no válido ({what})."));
         if self.volumes.is_empty() || self.volumes.len() > plan::MAX_PARTS {
@@ -267,7 +267,7 @@ impl CreateSpec {
     }
 }
 
-/// Comprueba una creación de particiones contra un análisis recién hecho.
+/// Checks a partition creation against a freshly made scan.
 fn verify_create(scan: &Scan, op: &QueuedOp, spec: &CreateSpec) -> Result<(), String> {
     let disk = scan.disks.iter().find(|d| d.number == op.disk).ok_or("El disco ya no existe.")?;
     if disk.name != spec.disk_name
@@ -280,7 +280,7 @@ fn verify_create(scan: &Scan, op: &QueuedOp, spec: &CreateSpec) -> Result<(), St
     check_create_disk(scan, disk)?;
     spec.check_layout()?;
 
-    // Todas las particiones deben caber en la parte utilizable del mismo hueco libre.
+    // All partitions must fit in the usable part of the same free gap.
     let gap = disk
         .items
         .iter()
@@ -295,7 +295,7 @@ fn verify_create(scan: &Scan, op: &QueuedOp, spec: &CreateSpec) -> Result<(), St
         return Err(format!("La letra {l}: ya está en uso."));
     }
 
-    // Cambiar el estilo de la tabla solo se admite en un disco sin ninguna partición.
+    // Changing the table style is only allowed on a disk with no partitions at all.
     if !disk.style.eq_ignore_ascii_case(spec.style.name())
         && !disk.style.eq_ignore_ascii_case("RAW")
         && disk.items.iter().any(|i| i.kind != Kind::Unallocated)
@@ -308,7 +308,7 @@ fn verify_create(scan: &Scan, op: &QueuedOp, spec: &CreateSpec) -> Result<(), St
     Ok(())
 }
 
-/// Comprueba una operación en cola contra un análisis recién hecho.
+/// Checks a queued operation against a freshly made scan.
 pub fn verify(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
     if let OpKind::Create(spec) = &op.kind {
         return verify_create(scan, op, spec);
@@ -340,9 +340,9 @@ pub fn verify(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
     }
 }
 
-// ---------------------------------------------------------------- ejecución
+// ---------------------------------------------------------------- execution
 
-/// Cabecera común: localiza la partición y aborta si no es la que se esperaba.
+/// Common header: locates the partition and aborts if it is not the expected one.
 const FIND_PARTITION: &str = "\
 $p = Get-Partition -DiskNumber ([int]$env:PM_DISK) -PartitionNumber ([int]$env:PM_PART)
 if (([string]$p.DriveLetter) -ne $env:PM_LETTER -or [uint64]$p.Size -ne [uint64]$env:PM_SIZE) {
@@ -350,9 +350,9 @@ if (([string]$p.DriveLetter) -ne $env:PM_LETTER -or [uint64]$p.Size -ne [uint64]
 }
 ";
 
-/// Crea las particiones y les da formato. Vuelve a comprobar el disco antes de tocarlo y solo usa
-/// `Initialize-Disk` o `Set-Disk` (Windows rechaza este último si el disco tiene particiones),
-/// `New-Partition` y `Format-Volume`: ninguna orden borra particiones ni limpia el disco.
+/// Creates the partitions and formats them. Checks the disk again before touching it and only uses
+/// `Initialize-Disk` or `Set-Disk` (Windows rejects the latter if the disk has partitions),
+/// `New-Partition` and `Format-Volume`: no command deletes partitions or cleans the disk.
 const CREATE_SCRIPT: &str = "\
 $n = [int]$env:PM_DISK
 $d = Get-Disk -Number $n
@@ -394,7 +394,7 @@ foreach ($v in $vols) {
 }
 ";
 
-/// Variables de entorno que recibe `CREATE_SCRIPT`.
+/// Environment variables that `CREATE_SCRIPT` receives.
 fn create_env(disk: u32, spec: &CreateSpec) -> Vec<(&'static str, String)> {
     let volumes: Vec<serde_json::Value> = spec
         .volumes
@@ -421,7 +421,7 @@ fn create_env(disk: u32, spec: &CreateSpec) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// ¿Es `found` la etiqueta `wanted` tal como la guarda Windows? En FAT la pasa a mayúsculas.
+/// Is `found` the label `wanted` as Windows stores it? On FAT it is uppercased.
 fn same_label(fs: &str, found: &str, wanted: &str) -> bool {
     if matches!(fs.to_ascii_uppercase().as_str(), "FAT32" | "FAT") {
         found.to_uppercase() == wanted.to_uppercase()
@@ -430,9 +430,9 @@ fn same_label(fs: &str, found: &str, wanted: &str) -> bool {
     }
 }
 
-/// Comprueba, con un análisis hecho después de ejecutar una operación sobre una partición que ya
-/// existía, que Windows dejó lo pedido. A veces ignora un valor sin dar error (por ejemplo, una
-/// etiqueta demasiado larga), y eso no debe darse por bueno.
+/// Checks, with a scan made after running an operation on a partition that already existed,
+/// that Windows left what was asked. Sometimes it ignores a value without raising an error (for
+/// example, a label that is too long), and that must not be taken as good.
 pub fn check_done(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
     let (_, it) = find(scan, op.disk, op.part)
         .ok_or("La partición ya no aparece en el disco después de la operación.")?;
@@ -460,7 +460,7 @@ pub fn check_done(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
     Ok(())
 }
 
-/// Comprueba, con un análisis hecho después de crear, que cada partición quedó donde y como se pidió.
+/// Checks, with a scan made after creating, that each partition ended up where and as requested.
 pub fn check_created(scan: &Scan, disk: u32, spec: &CreateSpec) -> Result<(), String> {
     let d = scan.disks.iter().find(|d| d.number == disk).ok_or("El disco desapareció tras crear las particiones.")?;
     for (i, v) in spec.volumes.iter().enumerate() {
@@ -498,7 +498,7 @@ fn create_volumes(disk: u32, spec: &CreateSpec) -> Result<(), String> {
     check_created(&after, disk, spec)
 }
 
-/// Ejecuta la operación. Con `dry_run` no toca nada: solo simula la espera.
+/// Runs the operation. With `dry_run` it touches nothing: it only simulates the wait.
 pub fn execute(op: &QueuedOp, dry_run: bool) -> Result<(), String> {
     if dry_run {
         std::thread::sleep(std::time::Duration::from_millis(700));
@@ -658,14 +658,14 @@ mod tests {
         assert!(validate_label("NTFS", &"a".repeat(33)).is_err());
         assert!(validate_label("FAT32", &"a".repeat(11)).is_ok());
         assert!(validate_label("FAT32", &"a".repeat(12)).is_err());
-        // exFAT también guarda 11 (con 12 Windows deja la etiqueta vacía sin avisar).
+        // exFAT also stores 11 (with 12, Windows leaves the label empty without warning).
         assert!(validate_label("exFAT", &"a".repeat(11)).is_ok());
         assert!(validate_label("exFAT", &"a".repeat(12)).is_err());
         assert!(validate_label("NTFS", &"a".repeat(32)).is_ok());
         assert!(validate_label("NTFS", "mal/nombre").is_err());
         assert!(validate_label("NTFS", "a|b").is_err());
         assert!(validate_label("FAT32", "a.b").is_err());
-        assert!(validate_label("NTFS", "$(calc)").is_ok()); // inofensivo: va por entorno
+        assert!(validate_label("NTFS", "$(calc)").is_ok()); // harmless: it travels through the environment
     }
 
     #[test]
@@ -688,7 +688,7 @@ mod tests {
         assert!(verify(&s, &op).is_err());
     }
 
-    // ------------------------------------------------------------ crear particiones
+    // ------------------------------------------------------------ creating partitions
 
     fn gap(offset: u64, size: u64) -> Item {
         let mut it = item(None, Kind::Unallocated);
@@ -700,12 +700,12 @@ mod tests {
         it
     }
 
-    /// Disco GPT de 1 TiB sin ninguna partición.
+    /// GPT disk of 1 TiB with no partitions.
     fn blank_disk() -> Disk {
         disk(vec![gap(MIB, (1 << 40) - MIB)])
     }
 
-    /// Disco con una partición de 100 MiB al principio y el resto libre.
+    /// Disk with a 100 MiB partition at the start and the rest free.
     fn disk_with_one_partition() -> Disk {
         disk(vec![item(Some('H'), Kind::Data), gap(101 * MIB, (1 << 40) - 101 * MIB)])
     }
@@ -714,7 +714,7 @@ mod tests {
         NewVolume { offset, size, letter, label: "Datos".into(), fs: "NTFS".into(), cluster: 0 }
     }
 
-    /// Dos particiones (10 y 5 GiB) al principio del primer hueco del disco.
+    /// Two partitions (10 and 5 GiB) at the start of the disk's first gap.
     fn spec_for(d: &Disk) -> CreateSpec {
         let g = d.items.iter().find(|i| i.kind == Kind::Unallocated).unwrap();
         let start = plan::usable(d, g).unwrap().0;
@@ -734,7 +734,7 @@ mod tests {
         QueuedOp::create(d.number, spec_for(d))
     }
 
-    /// Operación de crear sobre `d` con el plan retocado por `change`.
+    /// Create operation on `d` with the plan tweaked by `change`.
     fn create_op_with(d: &Disk, change: impl FnOnce(&mut CreateSpec)) -> QueuedOp {
         let mut spec = spec_for(d);
         change(&mut spec);
@@ -752,7 +752,7 @@ mod tests {
         let op = create_op(&blank_disk());
         assert_eq!(op.describe(), "Crear 2 particiones en el disco 1 (GPT): E: NTFS 10 GB, G: NTFS 5 GB");
         assert!(op.is_destructive());
-        assert_eq!((op.part, op.letter), (0, '\0'), "no apunta a ninguna partición existente");
+        assert_eq!((op.part, op.letter), (0, '\0'), "does not point at any existing partition");
         let one = create_op_with(&blank_disk(), |s| {
             s.volumes.truncate(1);
             s.volumes[0].letter = None;
@@ -779,7 +779,7 @@ mod tests {
             |d| d.is_system = true,
             |d| d.offline = true,
             |d| d.read_only = true,
-            |d| d.items.push(item(Some('C'), Kind::Data)), // contiene la unidad de Windows
+            |d| d.items.push(item(Some('C'), Kind::Data)), // holds the Windows drive
         ];
         for change in changes {
             let mut d = blank_disk();
@@ -789,7 +789,7 @@ mod tests {
         let mut boot = item(Some('F'), Kind::Data);
         boot.is_boot = true;
         assert!(check_create_disk(&s, &disk(vec![boot, gap(200 * MIB, 1 << 30)])).is_err());
-        // El disco desde el que corre esta aplicación sí admite particiones nuevas: no se toca nada suyo.
+        // The disk this application runs from does accept new partitions: nothing of its own is touched.
         assert!(check_create_disk(&s, &disk_with_one_partition()).is_ok());
     }
 
@@ -817,7 +817,7 @@ mod tests {
             let e = verify(&scan_with(other), &op).unwrap_err();
             assert!(e.contains("cambió"), "{e}");
         }
-        assert!(verify(&scan(), &op).is_err(), "el disco ya no está");
+        assert!(verify(&scan(), &op).is_err(), "the disk is no longer there");
         let mut protected = d.clone();
         protected.is_system = true;
         assert!(verify(&scan_with(protected), &op).is_err());
@@ -827,11 +827,11 @@ mod tests {
     fn verify_create_rejects_a_gap_that_changed() {
         let d = blank_disk();
         let op = create_op(&d);
-        // Alguien creó una partición al principio: el hueco ya no es el mismo.
+        // Somebody created a partition at the start: the gap is no longer the same.
         let mut taken = d.clone();
         taken.items = vec![item(Some('H'), Kind::Data), gap(101 * MIB, (1 << 40) - 101 * MIB)];
         assert!(verify(&scan_with(taken), &op).is_err());
-        // El hueco sigue ahí pero ya no cabe lo planeado.
+        // The gap is still there but what was planned no longer fits.
         let big = create_op_with(&d, |s| s.volumes[1].size = 2 << 40);
         assert!(verify(&scan_with(d), &big).unwrap_err().contains("no caben"));
     }
@@ -842,39 +842,39 @@ mod tests {
         let s = scan_with(d.clone());
         type Change = fn(&mut CreateSpec);
         let bad: Vec<(&str, Change)> = vec![
-            ("antes del inicio utilizable", |s| s.volumes[0].offset = 0),
-            ("solapadas", |s| s.volumes[1].offset = MIB + GIB),
-            ("sin alinear", |s| s.volumes[0].offset += 512),
-            ("tamaño sin alinear", |s| s.volumes[0].size += 512),
-            ("demasiado pequeña", |s| s.volumes[0].size = 16 * MIB),
-            ("formato desconocido", |s| s.volumes[0].fs = "ReFS".into()),
-            ("formato en minúsculas", |s| s.volumes[0].fs = "ntfs".into()),
-            ("etiqueta no válida", |s| s.volumes[0].label = "a/b".into()),
-            ("FAT32 demasiado grande", |s| {
+            ("before the usable start", |s| s.volumes[0].offset = 0),
+            ("overlapping", |s| s.volumes[1].offset = MIB + GIB),
+            ("unaligned", |s| s.volumes[0].offset += 512),
+            ("unaligned size", |s| s.volumes[0].size += 512),
+            ("too small", |s| s.volumes[0].size = 16 * MIB),
+            ("unknown format", |s| s.volumes[0].fs = "ReFS".into()),
+            ("lowercase format", |s| s.volumes[0].fs = "ntfs".into()),
+            ("invalid label", |s| s.volumes[0].label = "a/b".into()),
+            ("FAT32 too large", |s| {
                 s.volumes[0].fs = "FAT32".into();
                 s.volumes[0].size = 40 * GIB;
                 s.volumes[1].offset = s.volumes[0].offset + 40 * GIB;
             }),
-            ("FAT32 demasiado pequeña", |s| {
+            ("FAT32 too small", |s| {
                 s.volumes[0].fs = "FAT32".into();
                 s.volumes[0].size = 48 * MIB;
             }),
-            ("clúster raro", |s| s.volumes[0].cluster = 3000),
-            ("letra ya en uso", |s| s.volumes[0].letter = Some('F')),
-            ("letra fuera de D-Z", |s| s.volumes[0].letter = Some('A')),
-            ("letra repetida", |s| s.volumes[1].letter = Some('E')),
-            ("sin particiones", |s| s.volumes.clear()),
-            ("demasiadas", |s| s.volumes = (0..9).map(|i| vol(MIB + i * GIB, GIB, None)).collect()),
+            ("odd cluster size", |s| s.volumes[0].cluster = 3000),
+            ("letter already in use", |s| s.volumes[0].letter = Some('F')),
+            ("letter outside D-Z", |s| s.volumes[0].letter = Some('A')),
+            ("repeated letter", |s| s.volumes[1].letter = Some('E')),
+            ("no partitions", |s| s.volumes.clear()),
+            ("too many", |s| s.volumes = (0..9).map(|i| vol(MIB + i * GIB, GIB, None)).collect()),
         ];
         for (what, change) in bad {
             let op = create_op_with(&d, change);
-            assert!(verify(&s, &op).is_err(), "debía rechazar: {what}");
+            assert!(verify(&s, &op).is_err(), "should have rejected: {what}");
         }
     }
 
     #[test]
     fn verify_create_style_rules() {
-        // Un disco vacío puede cambiar de estilo (GPT → MBR) y uno sin inicializar elige el suyo.
+        // An empty disk can change style (GPT → MBR) and an uninitialized one picks its own.
         let blank = blank_disk();
         let op = create_op_with(&blank, |s| s.style = Style::Mbr);
         assert!(verify(&scan_with(blank), &op).is_ok());
@@ -884,11 +884,11 @@ mod tests {
             let op = create_op_with(&raw, |s| s.style = style);
             assert!(verify(&scan_with(raw.clone()), &op).is_ok());
         }
-        // Con alguna partición, no se toca el estilo.
+        // With any partition on it, the style is left alone.
         let used = disk_with_one_partition();
         let op = create_op_with(&used, |s| s.style = Style::Mbr);
         assert!(verify(&scan_with(used), &op).unwrap_err().contains("estilo"));
-        // MBR admite 4 primarias en total.
+        // MBR allows 4 primaries in total.
         let mbr = |primaries: usize| {
             let mut items: Vec<Item> = (0..primaries)
                 .map(|i| {
@@ -911,19 +911,19 @@ mod tests {
     fn queue_rejects_a_second_creation_on_the_disk_and_reused_letters() {
         let d = blank_disk();
         let first = create_op(&d);
-        // Otra creación en el mismo disco, no.
+        // Another creation on the same disk is not accepted.
         assert!(check_queue(std::slice::from_ref(&first), &create_op(&d)).is_err());
-        // En otro disco y con otras letras, sí.
+        // On another disk and with other letters, it is.
         let mut other = create_op_with(&d, |s| {
             s.volumes[0].letter = Some('H');
             s.volumes[1].letter = Some('I');
         });
         other.disk = 2;
         assert!(check_queue(std::slice::from_ref(&first), &other).is_ok());
-        // Con una letra que otra operación ya reservó, no.
+        // With a letter that another operation already reserved, it is not.
         let letter = QueuedOp { disk: 1, part: 1, size: 1, letter: 'F', kind: OpKind::Letter { new: 'E' } };
         assert!(check_queue(std::slice::from_ref(&letter), &create_op(&d)).unwrap_err().contains("E:"));
-        // Las operaciones sobre volúmenes no tienen nada que comprobar aquí.
+        // Operations on volumes have nothing to check here.
         assert!(check_queue(std::slice::from_ref(&first), &letter).is_ok());
     }
 
@@ -955,18 +955,18 @@ mod tests {
     #[test]
     fn creation_script_never_contains_anything_that_deletes_or_wipes() {
         for banned in ["Clear-Disk", "Remove-Partition", "Remove-Volume", "Reset-PhysicalDisk", "diskpart", "-RemoveData", "Format-Disk"] {
-            assert!(!CREATE_SCRIPT.contains(banned), "el script no debe usar {banned}");
+            assert!(!CREATE_SCRIPT.contains(banned), "the script must not use {banned}");
         }
-        // Los datos llegan solo por entorno: el script no lleva ningún valor concreto.
+        // The data arrives only through the environment: the script carries no concrete value.
         assert!(CREATE_SCRIPT.contains("$env:PM_VOLUMES") && CREATE_SCRIPT.contains("$env:PM_SERIAL"));
     }
 
-    /// Windows PowerShell 5.1 entrega un array JSON como un único objeto: el script debe recorrerlo
-    /// sin anidarlo (fallo real: «System.Object[]» no se puede convertir a UInt64). Se ejecuta la
-    /// línea de lectura del propio script, así que no toca ningún disco.
+    /// Windows PowerShell 5.1 delivers a JSON array as a single object: the script must walk it
+    /// without nesting it (real failure: "System.Object[]" cannot be converted to UInt64). The
+    /// script's own reading line is run, so it touches no disk.
     #[test]
     fn creation_script_reads_each_volume_once_from_the_json() {
-        let read = CREATE_SCRIPT.lines().find(|l| l.starts_with("$vols = ")).expect("el script debe leer los volúmenes");
+        let read = CREATE_SCRIPT.lines().find(|l| l.starts_with("$vols = ")).expect("the script must read the volumes");
         let probe = format!(
             "{read}\nforeach ($v in $vols) {{ ('{{0}}|{{1}}|{{2}}|{{3}}|{{4}}' -f [uint64]$v.offset, [uint64]$v.size, $v.letter, $v.label, $v.fs) }}"
         );
@@ -988,11 +988,11 @@ mod tests {
                 .iter()
                 .map(|v| format!("{}|{}|{}|{}|{}", v.offset, v.size, v.letter.map(String::from).unwrap_or_default(), v.label, v.fs))
                 .collect();
-            assert_eq!(got, want, "con {count} volumen(es)");
+            assert_eq!(got, want, "with {count} volume(s)");
         }
     }
 
-    /// Lo que vería el análisis posterior si Windows hubiera creado todo tal como se pidió.
+    /// What the later scan would see if Windows had created everything exactly as requested.
     fn created(d: &Disk, spec: &CreateSpec) -> Scan {
         let mut after = d.clone();
         for (i, v) in spec.volumes.iter().enumerate() {
@@ -1015,21 +1015,21 @@ mod tests {
 
         type Change = fn(&mut Scan);
         let wrong: Vec<(&str, Change)> = vec![
-            ("falta una", |s| { s.disks[0].items.pop(); }),
-            ("otro tamaño", |s| s.disks[0].items[1].size -= MIB),
-            ("otro formato", |s| s.disks[0].items[1].fs = "exFAT".into()),
-            ("otra etiqueta", |s| s.disks[0].items[1].label = "Otra".into()),
-            ("otra letra", |s| s.disks[0].items[1].letter = Some('H')),
+            ("one missing", |s| { s.disks[0].items.pop(); }),
+            ("different size", |s| s.disks[0].items[1].size -= MIB),
+            ("different format", |s| s.disks[0].items[1].fs = "exFAT".into()),
+            ("different label", |s| s.disks[0].items[1].label = "Otra".into()),
+            ("different letter", |s| s.disks[0].items[1].letter = Some('H')),
         ];
         for (what, change) in wrong {
             let mut s = created(&d, &spec);
             change(&mut s);
-            assert!(check_created(&s, 1, &spec).is_err(), "debía detectar: {what}");
+            assert!(check_created(&s, 1, &spec).is_err(), "should have detected: {what}");
         }
-        assert!(check_created(&scan(), 1, &spec).is_err(), "el disco desapareció");
+        assert!(check_created(&scan(), 1, &spec).is_err(), "the disk disappeared");
     }
 
-    /// Operación sobre la partición 1 de `item` (con letra F:) y lo que vería un análisis posterior.
+    /// Operation on partition 1 of `item` (with letter F:) and what a later scan would see.
     fn done(kind: OpKind, change: impl FnOnce(&mut Item)) -> (QueuedOp, Scan) {
         let mut it = item(Some('F'), Kind::Data);
         change(&mut it);
@@ -1047,7 +1047,7 @@ mod tests {
         let (op, after) = done(format(), ok);
         assert_eq!(check_done(&after, &op), Ok(()));
 
-        // Fallo real: con una etiqueta demasiado larga Windows formateó y dejó la etiqueta vacía.
+        // Real failure: with a label that was too long, Windows formatted and left the label empty.
         let (op, after) = done(format(), |it| {
             ok(it);
             it.label.clear();
@@ -1059,12 +1059,12 @@ mod tests {
         });
         assert!(check_done(&after, &op).unwrap_err().contains("formato"));
 
-        // Cambiar la etiqueta: se compara con el formato que ya tiene la partición.
+        // Changing the label: it is compared with the file system the partition already has.
         let (op, after) = done(OpKind::Label { label: "Datos".into() }, |it| it.label = "Datos".into());
         assert_eq!(check_done(&after, &op), Ok(()));
         let (op, after) = done(OpKind::Label { label: "Datos".into() }, |_| {});
         assert!(check_done(&after, &op).is_err());
-        // En FAT32 Windows guarda la etiqueta en mayúsculas.
+        // On FAT32, Windows stores the label in uppercase.
         let (op, after) = done(OpKind::Label { label: "Datos".into() }, |it| {
             it.fs = "FAT32".into();
             it.label = "DATOS".into();
@@ -1076,7 +1076,7 @@ mod tests {
         let (op, after) = done(OpKind::Letter { new: 'H' }, |_| {});
         assert!(check_done(&after, &op).is_err());
 
-        // La partición desapareció.
+        // The partition disappeared.
         let (op, _) = done(OpKind::Letter { new: 'H' }, |_| {});
         assert!(check_done(&scan(), &op).is_err());
     }
@@ -1088,12 +1088,12 @@ mod tests {
         spec.volumes[0].fs = "FAT32".into();
         spec.volumes[0].label = "Datos".into();
         let mut after = created(&d, &spec);
-        after.disks[0].items[1].label = "DATOS".into(); // Windows guarda en mayúsculas las etiquetas FAT
+        after.disks[0].items[1].label = "DATOS".into(); // Windows stores FAT labels in uppercase
         assert_eq!(check_created(&after, 1, &spec), Ok(()));
 
         spec.volumes[0].fs = "NTFS".into();
         let mut after = created(&d, &spec);
         after.disks[0].items[1].label = "DATOS".into();
-        assert!(check_created(&after, 1, &spec).is_err(), "en NTFS sí se distinguen");
+        assert!(check_created(&after, 1, &spec).is_err(), "on NTFS they are distinguished");
     }
 }

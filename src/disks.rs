@@ -1,8 +1,8 @@
-//! Lectura (solo lectura) de discos, particiones y volúmenes de Windows.
+//! Reads (read-only) Windows disks, partitions and volumes.
 //!
-//! De momento se apoya en los cmdlets de almacenamiento de PowerShell, que
-//! funcionan sin permisos de administrador. Más adelante se puede sustituir por
-//! llamadas nativas (IOCTL_DISK_GET_DRIVE_LAYOUT_EX) sin cambiar el resto.
+//! For now it relies on the PowerShell storage cmdlets, which work without
+//! administrator rights. Later it can be replaced by native calls
+//! (IOCTL_DISK_GET_DRIVE_LAYOUT_EX) without changing the rest.
 
 use serde::Deserialize;
 use std::os::windows::process::CommandExt;
@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MIB: u64 = 1024 * 1024;
-/// Huecos menores que esto no se muestran como "No asignado" (alineación, tablas GPT...).
+/// Gaps smaller than this are not shown as "No asignado" (unallocated): alignment, GPT tables...
 const GAP_MIN: u64 = 8 * MIB;
 const SCAN_SCRIPT: &str = include_str!("scan.ps1");
 
@@ -52,16 +52,16 @@ pub struct Disk {
     pub number: u32,
     pub name: String,
     pub size: u64,
-    /// "GPT", "MBR" o "RAW" (sin inicializar).
+    /// "GPT", "MBR" or "RAW" (uninitialized).
     pub style: String,
     pub bus: String,
-    /// Número de serie del dispositivo; vacío si Windows no lo informa. Sirve para reconocer
-    /// el disco antes de escribir en él (el número de disco puede cambiar al reiniciar).
+    /// Device serial number; empty if Windows does not report it. Used to recognise
+    /// the disk before writing to it (the disk number can change after a reboot).
     pub serial: String,
     pub is_system: bool,
     pub offline: bool,
     pub read_only: bool,
-    /// Estado que informa Windows ("Healthy", "Warning"...). Vacío si no se pudo leer.
+    /// Status reported by Windows ("Healthy", "Warning"...). Empty if it could not be read.
     pub health: String,
     pub items: Vec<Item>,
 }
@@ -72,7 +72,7 @@ pub struct Scan {
     pub sys_drive: Option<char>,
     pub exe_drive: Option<char>,
     pub used_letters: Vec<char>,
-    /// Nombre del sistema operativo, p. ej. "Microsoft Windows 11 Pro, 64 bits". Vacío si no se pudo leer.
+    /// Operating system name, e.g. "Microsoft Windows 11 Pro, 64 bits". Empty if it could not be read.
     pub os_name: String,
     pub disks: Vec<Disk>,
 }
@@ -94,13 +94,13 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Ejecuta un script de PowerShell. Los datos variables se pasan SIEMPRE por
-/// variables de entorno (`env`), nunca concatenados en el script, para que no
-/// pueda haber inyección de comandos.
+/// Runs a PowerShell script. Variable data is ALWAYS passed through
+/// environment variables (`env`), never concatenated into the script, so that
+/// command injection is impossible.
 ///
-/// Un script falla solo si lanza una excepción (con `Stop` cualquier error sin silenciar lo es). El
-/// `exit 0` final evita que un error silenciado en la última orden (`-ErrorAction SilentlyContinue`)
-/// haga salir a PowerShell con código 1 sin ningún mensaje.
+/// A script fails only if it throws an exception (with `Stop`, any error that is not silenced is one). The
+/// final `exit 0` keeps a silenced error in the last command (`-ErrorAction SilentlyContinue`)
+/// from making PowerShell exit with code 1 and no message at all.
 pub fn run_powershell(script: &str, env: &[(&str, String)]) -> Result<String, String> {
     let wrapped = format!(
         "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';\
@@ -127,7 +127,7 @@ pub fn run_powershell(script: &str, env: &[(&str, String)]) -> Result<String, St
     }
 }
 
-// ---------------------------------------------------------------- JSON crudo
+// ---------------------------------------------------------------- raw JSON
 
 #[derive(Deserialize)]
 struct Raw {
@@ -196,7 +196,7 @@ struct RawVol {
     path: Option<String>,
 }
 
-// ---------------------------------------------------------------- construcción
+// ---------------------------------------------------------------- construction
 
 pub fn scan() -> Result<Scan, String> {
     let json = run_powershell(SCAN_SCRIPT, &[])?;
@@ -279,7 +279,7 @@ fn build(raw: Raw) -> Scan {
                         .and_then(|v| v.file_system.clone())
                         .filter(|f| !f.is_empty())
                         .unwrap_or_else(|| match kind {
-                            Kind::Efi => "FAT32".into(), // la especificación UEFI obliga a FAT
+                            Kind::Efi => "FAT32".into(), // the UEFI specification mandates FAT
                             Kind::Msr => "Otro".into(),
                             _ => "-".into(),
                         });
@@ -301,7 +301,7 @@ fn build(raw: Raw) -> Scan {
                 .collect();
             items.sort_by_key(|i| i.offset);
 
-            // Espacio sin asignar entre particiones y al final del disco.
+            // Unallocated space between partitions and at the end of the disk.
             let mut with_gaps = Vec::with_capacity(items.len() + 2);
             let mut cursor = MIB;
             for it in items {
@@ -337,7 +337,7 @@ fn build(raw: Raw) -> Scan {
         .map(|o| {
             let caption = o.caption.unwrap_or_default();
             let arch = o.architecture.unwrap_or_default();
-            // El título trae a veces un prefijo con espacios; se limpia y se une con la arquitectura.
+            // The caption sometimes carries a prefix with spaces; it is trimmed and joined with the architecture.
             match (caption.trim(), arch.trim()) {
                 ("", a) => a.to_string(),
                 (c, "") => c.to_string(),
@@ -356,7 +356,7 @@ fn build(raw: Raw) -> Scan {
     }
 }
 
-/// Tamaño legible con coma decimal y sin ceros sobrantes: "285,94 GB", "300 GB", "200 MB".
+/// Readable size with a decimal comma and no trailing zeros: "285,94 GB", "300 GB", "200 MB".
 pub fn fmt_bytes(b: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = b as f64;
@@ -387,15 +387,15 @@ mod tests {
 
     #[test]
     fn powershell_failures_come_from_exceptions_not_from_silenced_errors() {
-        // Fallo real: una última orden que no encuentra nada y tiene el error silenciado dejaba
-        // salir a PowerShell con código 1 y sin mensaje.
+        // Real failure: a last command that finds nothing and has its error silenced used to let
+        // PowerShell exit with code 1 and no message.
         let ok = run_powershell("Get-Item 'Z:\\no-existe-pm-prueba' -ErrorAction SilentlyContinue", &[]);
         assert_eq!(ok, Ok(String::new()));
-        // Un error sin silenciar sí falla, con su mensaje.
+        // An error that is not silenced does fail, with its message.
         let err = run_powershell("Get-Item 'Z:\\no-existe-pm-prueba'", &[]).unwrap_err();
         assert!(!err.is_empty() && !err.starts_with("PowerShell terminó"), "{err}");
         assert!(run_powershell("throw 'se acabó'", &[]).unwrap_err().contains("se acabó"));
-        // Los valores llegan por el entorno y la salida vuelve en UTF-8.
+        // Values arrive through the environment and the output comes back as UTF-8.
         let out = run_powershell("$env:PM_X", &[("PM_X", "Año «1»".to_string())]).unwrap();
         assert_eq!(out.trim(), "Año «1»");
     }

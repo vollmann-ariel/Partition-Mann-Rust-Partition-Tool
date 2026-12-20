@@ -1,19 +1,19 @@
-// Fila de la tabla de particiones y celda del mapa de discos.
+// Row of the partition table and cell of the disk map.
 export struct Row {
-    id: int,          // índice en la tabla (-2 en las cabeceras de disco)
+    id: int,          // index in the table (-2 on disk headers)
     header: bool,
-    title: string,    // p. ej. "D: Backup(NTFS)", "(EFI)", "(Sin asignar)"
+    title: string,    // e.g. "D: Backup(NTFS)", "(EFI)", "(Sin asignar)"
     fs: string,
     total: string,
     used: string,
     free: string,
     kind: string,
     status: string,
-    weight: float,    // proporción del disco, para el ancho en el mapa
-    used-frac: float, // fracción usada, para la barra
-    tone: int,        // 0 primaria, 1 lógica, 2 sin asignar
-    disk: int,        // índice del disco al que pertenece (la cabecera de un disco lo elige)
-    locked: bool,     // partición ya existente que el diálogo de división no toca
+    weight: float,    // share of the disk, for the width on the map
+    used-frac: float, // used fraction, for the bar
+    tone: int,        // 0 primary, 1 logical, 2 unallocated
+    disk: int,        // index of the disk it belongs to (a disk's header chooses it)
+    locked: bool,     // existing partition that the split dialog leaves untouched
 }
 
 export struct DiskItem {
@@ -22,16 +22,16 @@ export struct DiskItem {
     parts: [Row],
 }
 
-// Una comprobación del diagnóstico de la pantalla de bienvenida.
+// One check of the welcome screen's diagnostics.
 export struct DiagItem {
     ok: bool,
     title: string,
     detail: string,
 }
 
-// Todo lo que muestra el diálogo «Dividir disco» / «Crear partición» (el mismo para los dos). Lo calcula Rust.
+// Everything the "Dividir disco" / "Crear partición" dialog shows (the same one for both). Rust computes it.
 export struct PlanState {
-    multi: bool,            // true: reparte en varias; false: crea una sola
+    multi: bool,            // true: divides among several; false: creates a single one
     title: string,
     strip-heading: string,
     bar-heading: string,
@@ -42,12 +42,12 @@ export struct PlanState {
     disk-title: string,
     disk-size: string,
     disk-kind: string,
-    cells: [Row],           // tira del disco; id >= 0 = partición editable
+    cells: [Row],           // disk strip; id >= 0 = editable partition
     sel: int,
     has-sel: bool,
     sel-title: string,
     sel-size: string,
-    before-frac: float,     // fracciones del tramo editable de la partición elegida
+    before-frac: float,     // fractions of the chosen partition's editable span
     size-frac: float,
     f-size: string,
     f-before: string,

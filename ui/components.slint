@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 
-// Icono SVG teñido con un color.
+// SVG icon tinted with a colour.
 export component Glyph inherits Image {
     in property <length> size: 20px;
     in property <color> tint: Theme.text;
@@ -10,8 +10,8 @@ export component Glyph inherits Image {
     image-fit: contain;
 }
 
-// Icono centrado en vertical: dentro de un HorizontalLayout los hijos con alto fijo
-// se pegan arriba, así que se envuelven en este contenedor.
+// Vertically centred icon: inside a HorizontalLayout, children with a fixed height
+// stick to the top, so they are wrapped in this container.
 export component GlyphSlot inherits VerticalLayout {
     in property <image> source;
     in property <length> size: 20px;
@@ -21,7 +21,7 @@ export component GlyphSlot inherits VerticalLayout {
     Glyph { source: root.source; size: root.size; tint: root.tint; transform-rotation: root.turn; }
 }
 
-// Elemento del menú lateral.
+// Side menu item.
 export component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
@@ -49,7 +49,7 @@ export component NavItem inherits Rectangle {
     }
 }
 
-// Botón cuadrado con solo icono (cabecera).
+// Square icon-only button (header).
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <bool> usable: true;
@@ -73,7 +73,7 @@ export component IconButton inherits Rectangle {
     }
 }
 
-// Botón principal con color de acento.
+// Main button with the accent colour.
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -103,14 +103,14 @@ export component PrimaryButton inherits Rectangle {
     }
 }
 
-// Operación del panel derecho; si está bloqueada muestra el motivo.
+// Operation in the right panel; if it is blocked it shows the reason.
 export component OpRow inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <string> hint;
     in property <bool> usable: true;
     callback clicked();
-    // Alto explícito: con motivo (hasta 2 líneas) la fila crece; Slint no mide bien texto envuelto en layouts anidados.
+    // Explicit height: with a reason (up to 2 lines) the row grows; Slint does not measure wrapped text well in nested layouts.
     height: !root.usable && root.hint != "" ? 70px : 38px;
     border-radius: 6px;
     background: root.usable && ta.has-hover ? Theme.btn-hover : transparent;
@@ -147,7 +147,7 @@ export component OpRow inherits Rectangle {
     }
 }
 
-// Título del panel derecho: icono de disco, nombre y botón de información.
+// Title of the right panel: disk icon, name and info button.
 export component PanelTitle inherits Rectangle {
     in property <string> title;
     in property <bool> info-open: false;
@@ -177,7 +177,7 @@ export component PanelTitle inherits Rectangle {
     }
 }
 
-// Líneas de información que se despliegan bajo el título del panel derecho.
+// Information lines that unfold under the right panel's title.
 export component InfoLines inherits VerticalLayout {
     in property <[string]> lines;
     for line in root.lines: Rectangle {
@@ -195,7 +195,7 @@ export component InfoLines inherits VerticalLayout {
     }
 }
 
-// Texto de celda de tabla: ancho proporcional mediante horizontal-stretch.
+// Table cell text: proportional width through horizontal-stretch.
 export component CellText inherits Text {
     preferred-width: 0px;
     min-width: 0px;
@@ -205,8 +205,8 @@ export component CellText inherits Text {
     color: Theme.text;
 }
 
-// Tarjeta de los diálogos modales. Con `closable` añade una × en la cabecera (avisa con `close`);
-// con `help-text` añade un «?» que despliega esa ayuda bajo el título.
+// Card of the modal dialogs. With `closable` it adds a × in the header (reports through `close`);
+// with `help-text` it adds a "?" that unfolds that help under the title.
 export component ModalCard inherits Rectangle {
     in property <string> title;
     in property <bool> closable: false;
@@ -220,7 +220,7 @@ export component ModalCard inherits Rectangle {
     border-color: Theme.card-border;
     drop-shadow-blur: 28px;
     drop-shadow-color: #000000aa;
-    // Sin esto la tarjeta ocuparía todo el alto de la ventana en vez del de su contenido.
+    // Without this the card would take the whole window height instead of its content's.
     height: content.preferred-height;
 
     content := VerticalLayout {

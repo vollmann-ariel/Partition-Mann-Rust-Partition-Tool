@@ -4,10 +4,10 @@ import { DiagItem, DiskItem } from "types.slint";
 import { Glyph, GlyphSlot, PrimaryButton } from "components.slint";
 import { PartCell } from "disk-widgets.slint";
 
-// Índices de sección a los que se puede saltar desde la bienvenida (los mismos que usa main.slint).
-// 0 gestor · 1 clonar · 2 convertidor · 3 recuperar · 4 medio de arranque · 5 limpiar · 6 herramientas · 7 bienvenida
+// Section indices that can be jumped to from the welcome screen (the same ones main.slint uses).
+// 0 manager · 1 clone · 2 converter · 3 recover · 4 boot media · 5 clean · 6 tools · 7 welcome
 
-// ---------------------------------------------------------------- piezas comunes
+// ---------------------------------------------------------------- common pieces
 
 component PageHead inherits VerticalLayout {
     in property <string> title;
@@ -40,7 +40,7 @@ component RadioDot inherits Rectangle {
     }
 }
 
-// Icono de las conversiones: dos etiquetas pequeñas y una flecha.
+// Icon of the conversions: two small labels and an arrow.
 component ConvBadge inherits Rectangle {
     in property <string> src;
     in property <string> dst;
@@ -60,7 +60,7 @@ component ConvBadge inherits Rectangle {
     }
 }
 
-// Opción de un asistente: botón de radio, icono, título y descripción.
+// Wizard option: radio button, icon, title and description.
 component OptionCard inherits Rectangle {
     in property <image> icon;
     in property <string> badge-src;
@@ -70,9 +70,9 @@ component OptionCard inherits Rectangle {
     in property <string> description;
     in property <bool> checked;
     callback clicked();
-    // Alto explícito: Slint no mide bien el texto envuelto dentro de layouts anidados.
+    // Explicit height: Slint does not measure wrapped text well inside nested layouts.
     height: 92px;
-    // Columnas iguales cuando va en una rejilla: el ancho no depende del texto.
+    // Equal columns when used in a grid: the width does not depend on the text.
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
@@ -118,7 +118,7 @@ component OptionCard inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
-// Marco de los asistentes: título, lista de opciones con desplazamiento y botón inferior.
+// Frame of the wizards: title, scrollable list of options and bottom button.
 component WizardFrame inherits VerticalLayout {
     in property <string> title;
     in property <string> subtitle;
@@ -159,7 +159,7 @@ component WizardFrame inherits VerticalLayout {
     }
 }
 
-// ---------------------------------------------------------------- Clonar disco
+// ---------------------------------------------------------------- Clone disk
 
 export component ClonePage inherits Rectangle {
     in property <string> os-name;
@@ -205,7 +205,7 @@ export component ClonePage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Convertidor de disco
+// ---------------------------------------------------------------- Disk converter
 
 export component ConvertPage inherits Rectangle {
     callback notice(string, string);
@@ -287,9 +287,9 @@ export component ConvertPage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Recuperar partición
+// ---------------------------------------------------------------- Recover partition
 
-// Disco elegible con sus particiones dibujadas (sin reaccionar al ratón por separado).
+// Selectable disk with its partitions drawn (without reacting to the mouse separately).
 component DiskChoice inherits Rectangle {
     in property <DiskItem> disk;
     in property <bool> checked;
@@ -349,7 +349,7 @@ export component RecoverPage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Medio de arranque
+// ---------------------------------------------------------------- Boot media
 
 export component BootPage inherits Rectangle {
     callback notice(string, string);
@@ -385,9 +385,9 @@ export component BootPage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Limpiar
+// ---------------------------------------------------------------- Clean
 
-// Medidor en arco de 270°: la parte rellena es la fracción de espacio libre.
+// 270° arc gauge: the filled part is the fraction of free space.
 component Gauge inherits Rectangle {
     in property <float> fraction;
     in property <string> value-text;
@@ -462,7 +462,7 @@ component StatTile inherits Rectangle {
         padding: 18px;
         spacing: 6px;
         alignment: center;
-        // El icono va en su propio layout alineado: un hijo de ancho fijo limitaría el ancho máximo de la tarjeta.
+        // The icon goes in its own aligned layout: a fixed-width child would limit the card's maximum width.
         HorizontalLayout { alignment: start; Glyph { source: root.icon; size: 30px; tint: root.tint; } }
         Rectangle { height: 8px; }
         Text { text: root.label; font-size: 12px; color: Theme.text-dim; overflow: elide; }
@@ -593,7 +593,7 @@ export component CleanPage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Herramientas integradas
+// ---------------------------------------------------------------- Built-in tools
 
 component ToolCard inherits Rectangle {
     in property <image> icon;
@@ -712,7 +712,7 @@ export component ToolsPage inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------- Bienvenida
+// ---------------------------------------------------------------- Welcome
 
 component DiagTile inherits Rectangle {
     in property <DiagItem> item;

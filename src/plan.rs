@@ -1,34 +1,34 @@
-//! Diseño de particiones nuevas: reparte un bloque de espacio sin asignar entre una o
-//! varias particiones (diálogos «Dividir disco» y «Crear partición», que comparten todo).
-//! Es solo cálculo: no escribe nada en ningún disco.
+//! Layout of new partitions: divides a block of unallocated space among one or
+//! several partitions (the split-disk and create-partition dialogs, "Dividir disco" and
+//! "Crear partición", which share everything). It is only calculation: it writes nothing to any disk.
 //!
-//! Todas las posiciones y tamaños son múltiplos de 1 MiB (la alineación habitual de
-//! Windows). Las posiciones del plan son relativas al inicio de la zona.
+//! All positions and sizes are multiples of 1 MiB (the usual Windows
+//! alignment). The plan's positions are relative to the start of the area.
 
 use crate::disks::{Disk, Item, Kind};
 use crate::ops;
 
 pub const MIB: u64 = 1 << 20;
 pub const GIB: u64 = 1 << 30;
-/// Tamaño mínimo de una partición nueva.
+/// Minimum size of a new partition.
 pub const MIN_PART: u64 = 32 * MIB;
-/// Particiones que se reparten de una vez (la tira del diálogo tiene que caber).
+/// Partitions divided at once (the dialog's strip has to fit).
 pub const MAX_PARTS: usize = 8;
-/// FAT32 no admite volúmenes muy pequeños y Windows no formatea más de 32 GB con él.
+/// FAT32 does not support very small volumes and Windows will not format more than 32 GB with it.
 pub const FAT32_MIN: u64 = 64 * MIB;
 pub const FAT32_MAX: u64 = 32 * GIB;
-/// Se deja libre el último MiB del disco (copia de seguridad de la tabla GPT).
+/// The last MiB of the disk is left free (backup copy of the GPT table).
 const TAIL: u64 = MIB;
-/// Al pasar un disco vacío a GPT, Windows añade una partición reservada de Microsoft que ocupa
-/// desde el inicio de la tabla hasta los 16 MiB. Comprobado en un disco real: con una primera
-/// partición en 1 MiB, `New-Partition` falla con «el desplazamiento no es válido».
+/// When an empty disk is converted to GPT, Windows adds a Microsoft Reserved partition that takes up
+/// everything from the start of the table up to 16 MiB. Checked on a real disk: with a first
+/// partition at 1 MiB, `New-Partition` fails with "The specified offset is not valid".
 pub const GPT_RESERVED: u64 = 16 * MIB;
-/// Una zona libre menor que esto no merece repartirse.
+/// A free area smaller than this is not worth dividing.
 const MIN_AREA: u64 = 2 * MIN_PART;
-/// Primarias que admite una tabla MBR.
+/// Primaries an MBR table supports.
 const MBR_PRIMARIES: usize = 4;
 
-/// Tamaños de clúster que se ofrecen: (texto, bytes). 0 = lo decide Windows.
+/// Cluster sizes offered: (text, bytes). 0 = Windows decides.
 pub const CLUSTERS: [(&str, u32); 9] = [
     ("Automático", 0),
     ("512 B", 512),
@@ -51,7 +51,7 @@ fn ceil_mib(v: u64) -> u64 {
     v.div_ceil(MIB) * MIB
 }
 
-// ---------------------------------------------------------------- tipos
+// ---------------------------------------------------------------- types
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -75,7 +75,7 @@ impl Style {
         }
     }
 
-    /// Estilo con el que queda un disco: el que ya tiene, o GPT si aún no está inicializado.
+    /// Style the disk ends up with: the one it already has, or GPT if it is not initialized yet.
     pub fn of_disk(style: &str) -> Style {
         if style.eq_ignore_ascii_case("MBR") { Style::Mbr } else { Style::Gpt }
     }
@@ -106,14 +106,14 @@ impl PartType {
 
 #[derive(Clone, Debug)]
 pub struct NewPart {
-    /// Posición dentro de la zona.
+    /// Position within the area.
     pub start: u64,
     pub size: u64,
     pub letter: Option<char>,
     pub label: String,
     pub fs: String,
     pub kind: PartType,
-    /// Bytes por clúster; 0 = automático.
+    /// Bytes per cluster; 0 = automatic.
     pub cluster: u32,
 }
 
@@ -130,7 +130,7 @@ impl NewPart {
         }
     }
 
-    /// Como en la lista de particiones: "E: Datos(NTFS)"; sin letra, "*: (NTFS)".
+    /// As in the partition list: "E: Datos(NTFS)"; with no letter, "*: (NTFS)".
     pub fn title(&self) -> String {
         match self.letter {
             Some(l) => format!("{l}: {}({})", self.label, self.fs),
@@ -139,7 +139,7 @@ impl NewPart {
     }
 }
 
-/// Un tramo de la zona, en orden: hueco o partición (índice).
+/// A span of the area, in order: a gap or a partition (index).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seg {
     Gap(u64),
@@ -153,9 +153,9 @@ pub struct Plan {
     pub total: u64,
     pub style: Style,
     pub parts: Vec<NewPart>,
-    /// Letras libres en el sistema; el plan solo reparte entre estas.
+    /// Letters free on the system; the plan only hands out these.
     available: Vec<char>,
-    /// Particiones primarias que el disco ya tiene (cuentan para el límite de MBR).
+    /// Primary partitions the disk already has (they count toward the MBR limit).
     existing_primaries: usize,
 }
 
@@ -182,8 +182,8 @@ impl Plan {
         self.parts.len()
     }
 
-    /// Reparte la zona en `n` partes iguales. Conserva el formato, etiqueta, etc. de las que ya
-    /// existían; las nuevas toman la siguiente letra libre.
+    /// Divides the area into `n` equal parts. Keeps the format, label, etc. of those that already
+    /// existed; the new ones take the next free letter.
     pub fn set_count(&mut self, n: usize) {
         let n = n.clamp(1, self.max_count());
         let old = std::mem::take(&mut self.parts);
@@ -206,27 +206,27 @@ impl Plan {
         self.parts[i].start + self.parts[i].size
     }
 
-    /// Hasta dónde puede crecer por la izquierda (fin de la anterior).
+    /// How far it can grow to the left (end of the previous one).
     pub fn lo(&self, i: usize) -> u64 {
         if i == 0 { 0 } else { self.end(i - 1) }
     }
 
-    /// Hasta dónde puede crecer por la derecha (inicio de la siguiente).
+    /// How far it can grow to the right (start of the next one).
     pub fn hi(&self, i: usize) -> u64 {
         self.parts.get(i + 1).map_or(self.total, |p| p.start)
     }
 
-    /// Espacio sin asignar justo antes de la partición.
+    /// Unallocated space right before the partition.
     pub fn before(&self, i: usize) -> u64 {
         self.parts[i].start - self.lo(i)
     }
 
-    /// Espacio sin asignar justo después de la partición.
+    /// Unallocated space right after the partition.
     pub fn after(&self, i: usize) -> u64 {
         self.hi(i) - self.end(i)
     }
 
-    /// Mueve el borde izquierdo (cambia el tamaño). No pasa de la vecina ni deja menos del mínimo.
+    /// Moves the left edge (changes the size). Does not go past its neighbour or leave less than the minimum.
     pub fn set_left(&mut self, i: usize, to: u64) {
         if i >= self.parts.len() {
             return;
@@ -238,7 +238,7 @@ impl Plan {
         self.parts[i].size = end - s;
     }
 
-    /// Mueve el borde derecho (cambia el tamaño).
+    /// Moves the right edge (changes the size).
     pub fn set_right(&mut self, i: usize, to: u64) {
         if i >= self.parts.len() {
             return;
@@ -249,7 +249,7 @@ impl Plan {
         self.parts[i].size = e - start;
     }
 
-    /// Desplaza la partición sin cambiar su tamaño.
+    /// Shifts the partition without changing its size.
     pub fn move_to(&mut self, i: usize, to: u64) {
         if i >= self.parts.len() {
             return;
@@ -259,7 +259,7 @@ impl Plan {
         self.parts[i].start = round_mib(to).clamp(lo, max);
     }
 
-    /// Fija el tamaño: crece primero hacia la derecha y, si no hay sitio, hacia la izquierda.
+    /// Sets the size: it grows to the right first and, if there is no room, to the left.
     pub fn set_size(&mut self, i: usize, size: u64) {
         if i >= self.parts.len() {
             return;
@@ -285,7 +285,7 @@ impl Plan {
         }
     }
 
-    /// Letras que puede elegir la partición `i`: las libres que no usa otra partición del plan.
+    /// Letters that partition `i` can choose: the free ones that no other partition of the plan uses.
     pub fn letters_for(&self, i: usize) -> Vec<char> {
         self.available
             .iter()
@@ -336,7 +336,7 @@ impl Plan {
         }
     }
 
-    /// Cambia el estilo de tabla. GPT no tiene particiones lógicas.
+    /// Changes the table style. GPT has no logical partitions.
     pub fn set_style(&mut self, style: Style) {
         self.style = style;
         if style == Style::Gpt {
@@ -346,7 +346,7 @@ impl Plan {
         }
     }
 
-    /// Tramos en orden (huecos y particiones), para dibujar la tira.
+    /// Spans in order (gaps and partitions), to draw the strip.
     pub fn segments(&self) -> Vec<Seg> {
         let mut v = Vec::new();
         let mut cursor = 0;
@@ -363,7 +363,7 @@ impl Plan {
         v
     }
 
-    /// "La partición" si solo hay una; si hay varias, "La partición 2 (H:)".
+    /// "La partición" (the partition) if there is only one; with several, "La partición 2 (H:)".
     fn who(&self, i: usize) -> String {
         if self.parts.len() == 1 {
             return "La partición".into();
@@ -374,7 +374,7 @@ impl Plan {
         }
     }
 
-    /// Problemas que impiden aceptar el plan. Vacío = todo en orden.
+    /// Problems that prevent accepting the plan. Empty = all in order.
     pub fn issues(&self) -> Vec<String> {
         let mut v = Vec::new();
         for (i, p) in self.parts.iter().enumerate() {
@@ -403,8 +403,8 @@ impl Plan {
         v
     }
 
-    /// La operación real que corresponde a este plan, o por qué todavía no puede aplicarse.
-    /// Es el único sitio que decide qué se escribe de verdad en el disco.
+    /// The real operation that corresponds to this plan, or why it cannot be applied yet.
+    /// It is the only place that decides what is actually written to the disk.
     pub fn to_spec(&self, area: &Area, disk: &Disk) -> Result<ops::CreateSpec, String> {
         if let Some(problem) = self.issues().into_iter().next() {
             return Err(problem);
@@ -436,30 +436,30 @@ impl Plan {
     }
 }
 
-// ---------------------------------------------------------------- zona libre
+// ---------------------------------------------------------------- free area
 
-/// Bloque de espacio sin asignar que se va a repartir.
+/// Block of unallocated space that is going to be divided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Area {
     pub disk: u32,
-    /// Inicio y tamaño utilizables (alineados a 1 MiB).
+    /// Usable start and size (aligned to 1 MiB).
     pub offset: u64,
     pub size: u64,
-    /// Inicio y tamaño del hueco tal como salieron del análisis; sirven para reconocerlo.
+    /// Start and size of the gap exactly as they came out of the scan; used to recognise it.
     pub raw_offset: u64,
     pub raw_size: u64,
     pub style: Style,
-    /// El disco no tiene ninguna partición: puede elegirse otro estilo de tabla.
+    /// The disk has no partitions: another table style can be chosen.
     pub empty_disk: bool,
-    /// Primarias que ya tiene el disco.
+    /// Primaries the disk already has.
     pub existing_primaries: usize,
 }
 
-/// Parte utilizable de un hueco sin asignar, como (inicio, tamaño): se alinea a 1 MiB hacia
-/// dentro y, si el hueco llega al final del disco, se deja libre el último MiB (copia de la
-/// tabla GPT). En un disco vacío que todavía no es GPT también se dejan libres los primeros
-/// 16 MiB, porque Windows los reserva si luego se elige GPT. `None` si no es un hueco o queda
-/// demasiado pequeño.
+/// Usable part of an unallocated gap, as (start, size): aligned inward to 1 MiB and,
+/// if the gap reaches the end of the disk, the last MiB is left free (copy of the
+/// GPT table). On an empty disk that is not GPT yet, the first 16 MiB are also left free,
+/// because Windows reserves them if GPT is chosen later. `None` if it is not a gap or what is
+/// left is too small.
 pub fn usable(disk: &Disk, it: &Item) -> Option<(u64, u64)> {
     if it.kind != Kind::Unallocated {
         return None;
@@ -477,14 +477,14 @@ pub fn usable(disk: &Disk, it: &Item) -> Option<(u64, u64)> {
     (size >= MIN_AREA).then_some((start, size))
 }
 
-/// Particiones primarias que ya tiene el disco. La de recuperación cuenta, y las lógicas
-/// cuentan como una sola (la extendida que las contiene).
+/// Primary partitions the disk already has. The recovery one counts, and the logical ones
+/// count as a single one (the extended partition that contains them).
 pub fn primaries(disk: &Disk) -> usize {
     disk.items.iter().filter(|i| matches!(i.kind, Kind::Primary | Kind::Recovery)).count()
         + usize::from(disk.items.iter().any(|i| i.kind == Kind::Logical))
 }
 
-/// Elige qué hueco dividir: el que se pide (por su posición) o, si no, el mayor.
+/// Picks which gap to divide: the requested one (by its position) or, failing that, the largest.
 pub fn find_area(disk: &Disk, prefer: Option<u64>) -> Result<Area, String> {
     if disk.offline || disk.read_only {
         return Err("El disco está sin conexión o es de solo lectura.".into());
@@ -508,9 +508,9 @@ pub fn find_area(disk: &Disk, prefer: Option<u64>) -> Result<Area, String> {
     })
 }
 
-// ---------------------------------------------------------------- texto
+// ---------------------------------------------------------------- text
 
-/// Lee un tamaño escrito a mano: "223,57", "223.57 GB", "512 MB", "1,5 TB". Sin unidad = GB.
+/// Reads a hand-typed size: "223,57", "223.57 GB", "512 MB", "1,5 TB". No unit = GB.
 pub fn parse_size(text: &str) -> Option<u64> {
     let t = text.trim().to_lowercase().replace([' ', '\u{a0}'], "");
     let cut = t.find(|c: char| c.is_alphabetic()).unwrap_or(t.len());
@@ -522,11 +522,11 @@ pub fn parse_size(text: &str) -> Option<u64> {
         _ => return None,
     };
     let num = match (num.rfind('.'), num.rfind(',')) {
-        // Con los dos signos, el último es el decimal y el otro separa miles.
+        // With both signs, the last one is the decimal and the other separates thousands.
         (Some(d), Some(c)) if d > c => num.replace(',', ""),
         (Some(_), Some(_)) => num.replace('.', "").replace(',', "."),
         (None, Some(_)) => num.replace(',', "."),
-        // Varios puntos solos: separadores de miles.
+        // Several dots alone: thousands separators.
         (Some(_), None) if num.matches('.').count() > 1 => num.replace('.', ""),
         _ => num.to_string(),
     };
@@ -534,12 +534,12 @@ pub fn parse_size(text: &str) -> Option<u64> {
     (v.is_finite() && v >= 0.0).then(|| (v * mult as f64).round() as u64)
 }
 
-/// Texto de los campos de tamaño: "223,57 GB"; el cero se muestra como "0 GB".
+/// Text of the size fields: "223,57 GB"; zero is shown as "0 GB".
 pub fn field_size(bytes: u64) -> String {
     if bytes == 0 { "0 GB".into() } else { crate::disks::fmt_bytes(bytes) }
 }
 
-/// Paso de las flechas de un campo de tamaño: 1 GB en discos grandes, 16 MB en pequeños.
+/// Step of the arrows of a size field: 1 GB on large disks, 16 MB on small ones.
 pub fn step_for(total: u64) -> u64 {
     if total >= 16 * GIB { GIB } else { 16 * MIB }
 }
@@ -569,7 +569,7 @@ mod tests {
             assert_eq!(p.count(), n);
             assert!(covers_everything(&p));
             assert!(p.parts.iter().all(|x| x.start % MIB == 0 && x.size % MIB == 0));
-            assert!(p.segments().iter().all(|s| matches!(s, Seg::Part(_))), "sin huecos al repartir");
+            assert!(p.segments().iter().all(|s| matches!(s, Seg::Part(_))), "no gaps when dividing");
             assert_eq!(p.parts[0].start, 0);
         }
         let p = plan(2);
@@ -610,7 +610,7 @@ mod tests {
     #[test]
     fn letters_are_unique_inside_the_plan() {
         let mut p = plan(2);
-        p.set_letter(1, Some('E')); // ya la usa la primera: se ignora
+        p.set_letter(1, Some('E')); // already used by the first one: ignored
         assert_eq!(p.parts[1].letter, Some('H'));
         assert!(!p.letters_for(1).contains(&'E'));
         assert!(p.letters_for(1).contains(&'H'));
@@ -618,7 +618,7 @@ mod tests {
         assert_eq!(p.parts[1].letter, Some('J'));
         p.set_letter(1, None);
         assert_eq!(p.parts[1].letter, None);
-        p.set_letter(1, Some('Z')); // no está libre en el sistema
+        p.set_letter(1, Some('Z')); // not free on the system
         assert_eq!(p.parts[1].letter, None);
     }
 
@@ -636,23 +636,23 @@ mod tests {
             p.segments().iter().map(|s| matches!(s, Seg::Gap(_))).collect::<Vec<_>>(),
             [true, false, true, false]
         );
-        // El hueco de después de la primera es el de antes de la segunda.
+        // The gap after the first partition is the one before the second.
         assert_eq!(p.before(1), p.after(0));
     }
 
     #[test]
     fn edges_never_cross_neighbours_or_the_minimum() {
         let mut p = plan(3);
-        // Se abre un hueco por cada lado y se intenta pasar de largo hacia las vecinas.
+        // A gap opens on each side and it tries to go past its neighbours.
         p.set_left(1, p.parts[1].start + 10 * GIB);
         p.set_right(1, p.end(1) - 10 * GIB);
         assert!(p.before(1) >= 10 * GIB && p.after(1) >= 10 * GIB);
         p.set_left(1, 0);
-        assert_eq!(p.parts[1].start, p.end(0), "no invade a la anterior");
+        assert_eq!(p.parts[1].start, p.end(0), "does not invade the previous one");
         p.set_right(1, p.total);
-        assert_eq!(p.end(1), p.parts[2].start, "no invade a la siguiente");
+        assert_eq!(p.end(1), p.parts[2].start, "does not invade the next one");
         assert_eq!((p.before(1), p.after(1)), (0, 0));
-        // Y hacia dentro, nunca por debajo del mínimo.
+        // And inward, never below the minimum.
         p.set_left(1, u64::MAX / 2);
         assert_eq!(p.parts[1].size, MIN_PART);
         p.set_right(1, 0);
@@ -677,20 +677,20 @@ mod tests {
     #[test]
     fn size_grows_right_first_then_left() {
         let mut p = plan(2);
-        p.set_size(1, 100 * GIB); // encoge por la derecha
+        p.set_size(1, 100 * GIB); // shrinks from the right
         assert_eq!(p.parts[1].size, 100 * GIB);
         assert_eq!(p.after(1), p.total - p.end(1));
         let before = p.before(1);
         assert_eq!(before, 0);
-        p.set_size(1, 150 * GIB); // crece a la derecha mientras haya hueco
+        p.set_size(1, 150 * GIB); // grows to the right while there is room
         assert_eq!(p.parts[1].size, 150 * GIB);
         assert_eq!(p.before(1), 0);
-        p.set_size(1, p.total); // más de lo que cabe: se queda con todo el tramo
+        p.set_size(1, p.total); // more than fits: takes the whole span
         assert_eq!(p.parts[1].size, p.total - p.end(0));
-        // Con hueco por la izquierda y ninguno por la derecha, crece hacia la izquierda.
+        // With a gap on the left and none on the right, it grows to the left.
         let mut q = plan(2);
         q.set_size(1, 100 * GIB);
-        q.move_to(1, q.total); // pegada a la derecha
+        q.move_to(1, q.total); // flush against the right
         assert_eq!(q.after(1), 0);
         assert!(q.before(1) > 0);
         let end = q.end(1);
@@ -719,14 +719,14 @@ mod tests {
 
         let mut p = plan(1);
         p.set_fs(0, "FAT32");
-        assert!(p.issues().iter().any(|e| e.contains("FAT32")), "FAT32 por encima de 32 GB");
-        assert!(p.issues().iter().all(|e| !e.contains("::")), "sin dobles dos puntos");
+        assert!(p.issues().iter().any(|e| e.contains("FAT32")), "FAT32 above 32 GB");
+        assert!(p.issues().iter().all(|e| !e.contains("::")), "no double colons");
         p.set_size(0, 20 * GIB);
         assert!(p.issues().is_empty());
         p.set_label(0, "una etiqueta demasiado larga");
         assert!(!p.issues().is_empty());
 
-        // Con varias particiones el aviso dice de cuál habla.
+        // With several partitions the warning says which one it is about.
         let mut two = plan(2);
         two.set_label(1, "una etiqueta de más de treinta y dos caracteres");
         assert!(two.issues().iter().any(|e| e.starts_with("La partición 2 (H:): ")));
@@ -735,7 +735,7 @@ mod tests {
         m.set_kind(4, PartType::Logical);
         assert!(m.issues().is_empty());
         let m2 = Plan::new(TOTAL, Style::Mbr, 3, vec![], 2);
-        assert!(m2.issues().iter().any(|e| e.contains("MBR")), "cuentan las primarias que ya hay");
+        assert!(m2.issues().iter().any(|e| e.contains("MBR")), "the primaries that already exist count");
     }
 
     #[test]
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(step_for(100 * MIB), 16 * MIB);
     }
 
-    // ---- zona libre
+    // ---- free area
 
     fn item(kind: Kind, offset: u64, size: u64) -> Item {
         Item {
@@ -816,7 +816,7 @@ mod tests {
         let a = find_area(&d, None).unwrap();
         assert!(a.empty_disk);
         assert_eq!((a.offset, a.size % MIB, a.offset % MIB), (MIB, 0, 0));
-        assert_eq!(a.offset + a.size, floor_mib(size - TAIL), "deja libre el final para la copia de la tabla GPT");
+        assert_eq!(a.offset + a.size, floor_mib(size - TAIL), "leaves the end free for the GPT table copy");
         assert!(a.offset + a.size + TAIL <= size);
         assert_eq!(a.style, Style::Gpt);
     }
@@ -833,18 +833,18 @@ mod tests {
     fn empty_disks_that_are_not_gpt_yet_keep_the_first_16_mib_free() {
         let gap = |style: &str, items: Vec<Item>| disk(10 * GIB, style, items);
         let free = || item(Kind::Unallocated, MIB, 10 * GIB - MIB);
-        // Ya es GPT: Windows no añade nada al crear con posiciones explícitas, se empieza en 1 MiB.
+        // Already GPT: Windows adds nothing when creating with explicit positions, so it starts at 1 MiB.
         assert_eq!(find_area(&gap("GPT", vec![free()]), None).unwrap().offset, MIB);
-        // Sin inicializar o MBR vacío: si luego se elige GPT, Windows reserva 16 MiB al convertir.
+        // Uninitialized or empty MBR: if GPT is chosen later, Windows reserves 16 MiB on converting.
         for style in ["RAW", "MBR"] {
             let a = find_area(&gap(style, vec![free()]), None).unwrap();
             assert_eq!(a.offset, GPT_RESERVED, "{style}");
-            assert_eq!(a.offset + a.size, floor_mib(10 * GIB - TAIL), "el final no cambia");
+            assert_eq!(a.offset + a.size, floor_mib(10 * GIB - TAIL), "the end does not change");
         }
-        // MBR con particiones: el estilo no puede cambiar, no hace falta dejar nada.
+        // MBR with partitions: the style cannot change, so nothing needs to be left free.
         let used = gap("MBR", vec![item(Kind::Primary, MIB, GIB), item(Kind::Unallocated, GIB + MIB, 5 * GIB)]);
         assert_eq!(find_area(&used, None).unwrap().offset, GIB + MIB);
-        // Si el hueco ya empieza después de los 16 MiB, no se toca.
+        // If the gap already starts after the first 16 MiB, it is left alone.
         let late = gap("RAW", vec![item(Kind::Unallocated, 32 * MIB, 5 * GIB)]);
         assert_eq!(find_area(&late, None).unwrap().offset, 32 * MIB);
     }
@@ -859,14 +859,14 @@ mod tests {
         ];
         let d = disk(40 * GIB, "MBR", items);
         let a = find_area(&d, None).unwrap();
-        assert_eq!(a.raw_offset, 25 * GIB + MIB, "el mayor");
+        assert_eq!(a.raw_offset, 25 * GIB + MIB, "the largest");
         assert!(!a.empty_disk);
         assert_eq!(a.style, Style::Mbr);
-        assert_eq!(a.existing_primaries, 2, "una primaria y la extendida de la lógica");
+        assert_eq!(a.existing_primaries, 2, "one primary plus the extended one holding the logical");
         let b = find_area(&d, Some(MIB)).unwrap();
-        assert_eq!(b.raw_offset, MIB, "el que se pide");
+        assert_eq!(b.raw_offset, MIB, "the one asked for");
         let c = find_area(&d, Some(12345)).unwrap();
-        assert_eq!(c.raw_offset, 25 * GIB + MIB, "si no existe, el mayor");
+        assert_eq!(c.raw_offset, 25 * GIB + MIB, "if it does not exist, the largest");
     }
 
     #[test]

@@ -2,15 +2,15 @@ import { Theme } from "theme.slint";
 import { Glyph, GlyphSlot } from "components.slint";
 import { ScrollView } from "std-widgets.slint";
 
-// Campos de formulario con el aspecto de la aplicación. Ninguno guarda el valor por su cuenta:
-// reciben `value` y avisan de lo que el usuario cambia; quien los usa decide qué se queda.
+// Form fields with the application's look. None of them keeps the value on its own:
+// they receive `value` and report what the user changes; whoever uses them decides what is kept.
 
-// Lista desplegable.
+// Drop-down list.
 export component Select inherits Rectangle {
     in property <[string]> model;
     in property <string> value;
     in property <bool> enabled: true;
-    // Abre la lista hacia arriba (para los campos de la parte baja de un diálogo, que si no se saldría de la ventana).
+    // Opens the list upward (for fields at the bottom of a dialog, which would otherwise fall outside the window).
     in property <bool> up: false;
     callback picked(string);
 
@@ -82,8 +82,8 @@ export component Select inherits Rectangle {
     }
 }
 
-// Número o tamaño que se escribe y que también se ajusta con dos flechas.
-// `committed` se emite al pulsar Intro o al salir del campo, solo si el texto cambió.
+// A number or size that is typed and can also be adjusted with two arrows.
+// `committed` is emitted on pressing Enter or on leaving the field, only if the text changed.
 export component Stepper inherits Rectangle {
     in property <string> value;
     in property <bool> enabled: true;
@@ -96,8 +96,8 @@ export component Stepper inherits Rectangle {
     border-color: input.has-focus ? Theme.accent : Theme.field-border;
     background: root.enabled ? Theme.field : Theme.field-off;
 
-    // Rust deja siempre en `value` el valor ya interpretado (o el de antes si el texto no valía):
-    // se vuelve a mostrar eso, no lo escrito.
+    // Rust always leaves in `value` the already-interpreted value (or the previous one if the text was invalid):
+    // that is shown again, not what was typed.
     function commit() {
         if (input.text != root.value) {
             root.committed(input.text);
@@ -154,7 +154,7 @@ export component Stepper inherits Rectangle {
     }
 }
 
-// Texto libre de una línea.
+// Free single-line text.
 export component TextField inherits Rectangle {
     in property <string> value;
     in property <string> placeholder;
@@ -198,7 +198,7 @@ export component TextField inherits Rectangle {
     }
 }
 
-// Fila de formulario: etiqueta a la izquierda y el campo (lo que se ponga dentro) a la derecha.
+// Form row: label on the left and the field (whatever is put inside) on the right.
 export component FieldRow inherits HorizontalLayout {
     in property <string> label;
     spacing: 10px;

@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 // SVG icon tinted with a colour.
@@ -117,12 +118,12 @@ export component OpRow inherits Rectangle {
     in property <bool> usable: true;
     callback clicked();
     // Explicit height: with a reason (up to 2 lines) the row grows; Slint does not measure wrapped text well in nested layouts.
-    height: !root.usable && root.hint != "" ? 70px : 38px;
+    height: !root.usable && root.hint != "" ? 62px : 34px;
     border-radius: 6px;
     background: root.usable && ta.has-hover ? Theme.btn-hover : transparent;
 
     HorizontalLayout {
-        padding: 8px;
+        padding: 6px;
         padding-left: 10px;
         padding-right: 10px;
         spacing: 12px;
@@ -303,5 +304,86 @@ export component WindowButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.usable;
         clicked => { root.clicked(); }
+    }
+}
+
+// Task list under the operations panel: the queued changes, undo / redo / discard, and the apply button.
+export component TaskList inherits VerticalLayout {
+    in property <[string]> tasks;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <bool> can-apply: true;
+    callback undo();
+    callback redo();
+    callback clear();
+    callback apply();
+    spacing: 6px;
+    // Nothing queued and nothing to redo: the section has no children and takes no room.
+    if root.tasks.length > 0 || root.can-redo: Rectangle { height: 1px; background: Theme.border; }
+    if root.tasks.length > 0 || root.can-redo: HorizontalLayout {
+        height: 34px;
+        spacing: 0px;
+        Text {
+            text: "Lista de tareas";
+            font-size: 14px;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        IconButton { icon: @image-url("icons/undo.svg"); usable: root.can-undo; clicked => { root.undo(); } }
+        IconButton { icon: @image-url("icons/redo.svg"); usable: root.can-redo; clicked => { root.redo(); } }
+        IconButton { icon: @image-url("icons/close.svg"); usable: root.tasks.length > 0; clicked => { root.clear(); } }
+    }
+    if root.tasks.length > 0: ScrollView {
+        height: min(root.tasks.length * 44px, 176px);
+        VerticalLayout {
+            alignment: start;
+            for t[i] in root.tasks: Rectangle {
+                height: 44px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-left: 4px;
+                    Text {
+                        width: 20px;
+                        text: "\{i + 1}";
+                        font-size: 22px;
+                        font-weight: 400;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: t;
+                        font-size: 12px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+    if root.tasks.length > 0: Rectangle {
+        height: 30px;
+        border-radius: 6px;
+        background: root.can-apply ? @linear-gradient(90deg, Theme.accent 0%, Theme.accent-hover 100%) : Theme.btn-disabled-bg;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            GlyphSlot { source: @image-url("icons/check.svg"); size: 15px; tint: root.can-apply ? white : Theme.icon-dim; }
+            Text {
+                text: "Aplicar \{root.tasks.length} tarea(s)";
+                color: root.can-apply ? white : Theme.icon-dim;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            enabled: root.can-apply;
+            clicked => { root.apply(); }
+        }
     }
 }

@@ -1,7 +1,7 @@
 import { Button, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Row, DiskItem, DiagItem, PlanState } from "types.slint";
-import { Glyph, GlyphSlot, NavItem, IconButton, PrimaryButton, OpRow, CellText, ModalCard, PanelTitle, InfoLines, WindowButton } from "components.slint";
+import { Glyph, GlyphSlot, NavItem, IconButton, PrimaryButton, OpRow, CellText, ModalCard, PanelTitle, InfoLines, WindowButton, TaskList } from "components.slint";
 import { DiskCard, LegendItem } from "disk-widgets.slint";
 import { PlanDialog } from "plan-dialog.slint";
 import { Select, TextField } from "inputs.slint";
@@ -87,6 +87,11 @@ export component MainWindow inherits Window {
     in property <string> dsel-convert: "";
     // Split-disk / create-partition dialog ("Dividir disco" / "Crear partición")
     in property <PlanState> plan;
+    // Which kinds of partition the map shows now (the legend lists only those).
+    in property <bool> legend-primary: false;
+    in property <bool> legend-logical: false;
+    in property <bool> legend-free: false;
+    in property <bool> legend-pending: false;
     in property <bool> apply-needs-word: false;
     in property <string> apply-word: "";
     in property <string> apply-warning: "";
@@ -134,6 +139,7 @@ export component MainWindow inherits Window {
     callback queue-op(string, string, string);
     callback apply(string);
     callback relaunch-admin();
+    callback clear-queue();
     callback minimize();
     callback quit();
 
@@ -226,15 +232,6 @@ export component MainWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            if root.pending.length > 0: PrimaryButton {
-                                icon: @image-url("icons/check.svg");
-                                text: "Aplicar (\{root.pending.length})";
-                                usable: root.elevated && !root.busy;
-                                clicked => { root.open-op("apply"); }
-                            }
-                            IconButton { icon: @image-url("icons/undo.svg"); usable: root.can-undo; clicked => { root.undo(); } }
-                            IconButton { icon: @image-url("icons/redo.svg"); usable: root.can-redo; clicked => { root.redo(); } }
-                            Rectangle { width: 1px; background: Theme.border; }
                             Rectangle {
                                 width: 72px;
                                 background: Theme.seg;
@@ -361,13 +358,16 @@ export component MainWindow inherits Window {
                             Rectangle { width: 1px; background: Theme.border; }
 
                             // Operations panel
-                            Rectangle {
+                            VerticalLayout {
                                 width: 290px;
+                                spacing: 10px;
+                                Rectangle {
+                                vertical-stretch: 1;
                                 ScrollView {
                                     width: parent.width;
                                     height: parent.height;
                                     VerticalLayout {
-                                        spacing: 2px;
+                                        spacing: 0px;
                                         alignment: start;
                                         if !root.has-selection && !root.has-disk-selection: Text {
                                             text: "Selecciona un disco o una partición para ver las operaciones disponibles.";
@@ -375,19 +375,19 @@ export component MainWindow inherits Window {
                                             color: Theme.text-dim;
                                         }
                                         if root.has-disk-selection: VerticalLayout {
-                                            spacing: 2px;
+                                            spacing: 0px;
                                             PanelTitle {
                                                 title: root.dsel-title;
                                                 info-open: root.show-info;
                                                 info-clicked => { root.show-info = !root.show-info; }
                                             }
                                             if root.show-info: InfoLines { lines: root.dsel-lines; }
-                                            Rectangle { height: 10px; }
+                                            Rectangle { height: 6px; }
                                             OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
                                             OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
                                             OpRow { icon: @image-url("icons/convert.svg"); text: root.dsel-convert; usable: false; }
                                             Rectangle {
-                                                height: 36px;
+                                                height: 30px;
                                                 Text {
                                                     x: 12px;
                                                     y: 8px;
@@ -402,24 +402,24 @@ export component MainWindow inherits Window {
                                             }
                                         }
                                         if root.has-selection: VerticalLayout {
-                                            spacing: 2px;
+                                            spacing: 0px;
                                             PanelTitle {
                                                 title: root.sel-title;
                                                 info-open: root.show-info;
                                                 info-clicked => { root.show-info = !root.show-info; }
                                             }
                                             if root.show-info: InfoLines { lines: root.sel-lines; }
-                                            Rectangle { height: 10px; }
+                                            Rectangle { height: 6px; }
                                             // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
                                             if root.free-space: VerticalLayout {
-                                                spacing: 2px;
+                                                spacing: 0px;
                                                 OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
                                                 OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
                                                 OpRow { icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
                                                 OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
                                             }
                                             if !root.free-space: VerticalLayout {
-                                                spacing: 2px;
+                                                spacing: 0px;
                                                 OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
                                                 OpRow { icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
                                                 OpRow { icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
@@ -442,13 +442,13 @@ export component MainWindow inherits Window {
                                                 TouchArea { clicked => { root.more-open = !root.more-open; } }
                                             }
                                             if !root.free-space && root.more-open: VerticalLayout {
-                                                spacing: 2px;
+                                                spacing: 0px;
                                                 OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-format == ""; hint: root.reason-format; clicked => { root.open-op("format"); } }
                                                 OpRow { icon: @image-url("icons/tag.svg"); text: "Cambiar etiqueta"; usable: root.reason-label == ""; hint: root.reason-label; clicked => { root.open-op("label"); } }
                                                 OpRow { icon: @image-url("icons/letter.svg"); text: "Cambiar letra de unidad"; usable: root.reason-letter == ""; hint: root.reason-letter; clicked => { root.open-op("letter"); } }
                                             }
                                             Rectangle {
-                                                height: 48px;
+                                                height: 30px;
                                                 Text {
                                                     x: 12px;
                                                     y: 8px;
@@ -462,33 +462,18 @@ export component MainWindow inherits Window {
                                                 }
                                             }
                                         }
-                                        Rectangle { height: 8px; }
-                                        Rectangle { height: 1px; background: Theme.border; }
-                                        Rectangle {
-                                            height: 30px;
-                                            Text {
-                                                x: 10px;
-                                                text: "Operaciones pendientes (\{root.pending.length})";
-                                                font-weight: 700;
-                                                color: Theme.text;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        for p in root.pending: Rectangle {
-                                            height: 38px;
-                                            Text {
-                                                x: 10px;
-                                                width: parent.width - 10px;
-                                                height: parent.height;
-                                                text: p;
-                                                wrap: word-wrap;
-                                                overflow: elide;
-                                                font-size: 12px;
-                                                color: Theme.text;
-                                                vertical-alignment: center;
-                                            }
-                                        }
                                     }
+                                }
+                                }
+                                TaskList {
+                                    tasks: root.pending;
+                                    can-undo: root.can-undo;
+                                    can-redo: root.can-redo;
+                                    can-apply: root.elevated && !root.busy;
+                                    undo => { root.undo(); }
+                                    redo => { root.redo(); }
+                                    clear => { root.clear-queue(); }
+                                    apply => { root.open-op("apply"); }
                                 }
                             }
                         }
@@ -528,7 +513,7 @@ export component MainWindow inherits Window {
                     }
 
                     // Colour legend
-                    if root.section == 0 && root.view == 0: HorizontalLayout {
+                    if root.section == 0 && root.view == 0 && (root.legend-primary || root.legend-logical || root.legend-free || root.legend-pending): HorizontalLayout {
                         alignment: center;
                         Rectangle {
                             background: Theme.card;
@@ -540,10 +525,10 @@ export component MainWindow inherits Window {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 spacing: 22px;
-                                LegendItem { swatch: Theme.bar-primary; text: "Primaria"; }
-                                LegendItem { swatch: Theme.bar-logical; text: "Lógica"; }
-                                LegendItem { swatch: Theme.track; text: "Sin asignar"; checkered: true; }
-                                LegendItem { swatch: Theme.warn; text: "Cambio pendiente"; }
+                                if root.legend-primary: LegendItem { swatch: Theme.bar-primary; text: "Primaria"; }
+                                if root.legend-logical: LegendItem { swatch: Theme.bar-logical; text: "Lógica"; }
+                                if root.legend-free: LegendItem { swatch: Theme.track; text: "Sin asignar"; checkered: true; }
+                                if root.legend-pending: LegendItem { swatch: Theme.warn; text: "Cambio pendiente"; }
                             }
                         }
                     }
@@ -666,7 +651,7 @@ export component MainWindow inherits Window {
                 y: (parent.height - self.height) / 2;
                 title: "Aplicar operaciones pendientes";
                 Text { text: "Se ejecutarán en este orden sobre los discos reales:"; wrap: word-wrap; color: Theme.text; font-size: 12px; }
-                for p in root.pending: Text { text: p; wrap: word-wrap; color: Theme.text; }
+                for p[i] in root.pending: Text { text: "\{i + 1}. \{p}"; wrap: word-wrap; color: Theme.text; }
                 if root.apply-needs-word: Text {
                     text: root.apply-warning;
                     wrap: word-wrap;

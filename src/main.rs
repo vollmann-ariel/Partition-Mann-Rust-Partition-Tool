@@ -220,13 +220,19 @@ fn build_models(view: &Preview) -> Models {
 /// Pushes the whole state to the window.
 fn sync(ui: &MainWindow, st: &mut State) {
     let (notice, (rows, maps, _)) = st.recompute();
+    // The colour legend lists only what the map is showing right now.
+    let shown = |keep: &dyn Fn(&Row) -> bool| rows.iter().any(|r| !r.header && keep(r));
+    ui.set_legend_primary(shown(&|r| r.tone == 0));
+    ui.set_legend_logical(shown(&|r| r.tone == 1));
+    ui.set_legend_free(shown(&|r| r.tone == 2));
+    ui.set_legend_pending(shown(&|r| r.pending));
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_disks(ModelRc::new(VecModel::from(maps)));
     ui.set_selected(st.selected.and_then(|k| st.row_of(k)).unwrap_or(-1));
     let disk_row = st.selected_disk.and_then(|n| st.view.scan.disks.iter().position(|d| d.number == n));
     ui.set_selected_disk(disk_row.map_or(-1, |p| p as i32));
     sync_selection(ui, st);
-    ui.set_pending(strings(st.pending.iter().enumerate().map(|(i, op)| format!("{}. {}", i + 1, op.describe()))));
+    ui.set_pending(strings(st.pending.iter().map(|op| op.describe())));
     ui.set_can_undo(!st.pending.is_empty());
     ui.set_can_redo(!st.undone.is_empty());
     ui.set_elevated(st.dry_run || st.scan.as_ref().is_some_and(|s| s.elevated));
@@ -742,6 +748,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 st.undone.push(op);
             }
             sync(&ui, &mut st);
+        }
+    });
+
+    // The "x" of the task list: drops every queued change (they can still be brought back with redo, in order).
+    ui.on_clear_queue({
+        let (weak, shared) = (ui.as_weak(), shared.clone());
+        move || {
+            let ui = weak.unwrap();
+            let mut st = lock(&shared);
+            while let Some(op) = st.pending.pop() {
+                st.undone.push(op);
+            }
+            sync(&ui, &mut st);
+            ui.set_status("Se descartaron las tareas de la lista".into());
         }
     });
 

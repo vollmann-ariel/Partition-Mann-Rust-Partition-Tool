@@ -316,15 +316,8 @@ fn sync_selection(ui: &MainWindow, st: &State) {
         ui.set_has_disk_selection(true);
         ui.set_dsel_title(format!("Disco {}", disk.number).into());
         ui.set_dsel_lines(strings(disk_lines(disk)));
-        ui.set_dsel_convert(
-            match disk.style.as_str() {
-                "GPT" => "Convertir a MBR",
-                "MBR" => "Convertir a GPT",
-                _ => "Inicializar disco",
-            }
-            .into(),
-        );
         ui.set_reason_split(plan_blocker(scan, disk, None).unwrap_or_default().into());
+        ui.set_reason_delete_all(ops::check_delete_all(scan, disk).err().unwrap_or_default().into());
         return;
     }
     let Some((disk, it)) = st.item(ui.get_selected()) else {
@@ -666,6 +659,25 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
     });
 }
 
+/// "Borrar todo" on the chosen disk: one delete per partition, each checked the same way as a single delete.
+fn build_delete_all(st: &State) -> Result<Vec<QueuedOp>, String> {
+    if st.scan.is_none() {
+        return Err("Aún no se han leído los discos.".into());
+    }
+    let scan = &st.view.scan;
+    let disk = st
+        .selected_disk
+        .and_then(|n| scan.disks.iter().find(|d| d.number == n))
+        .ok_or("No hay ningún disco seleccionado.")?;
+    let mut list = Vec::new();
+    for it in ops::check_delete_all(scan, disk)? {
+        let op = QueuedOp::on_partition(disk, it, OpKind::Delete);
+        ops::verify(scan, &op)?;
+        list.push(op);
+    }
+    Ok(list)
+}
+
 /// Builds the operation the dialog asked for on the selected partition. It is planned on the preview of
 /// the queue, so it can also be about a partition that an operation already queued is going to create.
 fn build_op(st: &State, id: i32, kind: &str, a: &str, b: &str) -> Result<QueuedOp, String> {
@@ -804,6 +816,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_dialog("apply".into());
                 return;
             }
+            if kind == "delete-all" {
+                let scan = &st.view.scan;
+                let Some(disk) = st.selected_disk.and_then(|n| scan.disks.iter().find(|d| d.number == n)) else { return };
+                match ops::check_delete_all(scan, disk) {
+                    Ok(parts) => {
+                        ui.set_dlg_lines(strings(parts.iter().map(|p| format!("{} · {}", p.title(), fmt_bytes(p.size)))));
+                        ui.set_dlg_heading(format!("Disco {}", disk.number).into());
+                        ui.set_dialog("delete-all".into());
+                    }
+                    Err(e) => {
+                        ui.set_dlg_message(e.into());
+                        ui.set_dialog("message".into());
+                    }
+                }
+                return;
+            }
             let scan = &st.view.scan;
             let Some((disk, it)) = st.item(ui.get_selected()) else {
                 return;
@@ -859,6 +887,19 @@ fn main() -> Result<(), slint::PlatformError> {
         move |kind, a, b| {
             let ui = weak.unwrap();
             let mut st = lock(&shared);
+            if kind == "delete-all" {
+                match build_delete_all(&st) {
+                    Ok(list) => {
+                        ui.set_status(format!("En cola: eliminar {} partición(es)", list.len()).into());
+                        st.undone.clear();
+                        st.pending.extend(list);
+                        ui.set_dialog("".into());
+                        sync(&ui, &mut st);
+                    }
+                    Err(e) => ui.set_dlg_error(e.into()),
+                }
+                return;
+            }
             match build_op(&st, ui.get_selected(), &kind, &a, &b) {
                 Ok(op) => {
                     ui.set_status(format!("En cola: {}", op.describe()).into());

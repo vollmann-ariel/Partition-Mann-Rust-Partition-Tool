@@ -254,6 +254,22 @@ pub fn check_delete(scan: &Scan, disk: &Disk, it: &Item) -> Result<(), String> {
     Ok(())
 }
 
+/// "Borrar todo": every partition of the disk, each one under the rules of `check_delete`. If a single one
+/// cannot be deleted the whole action is refused, naming it, so a disk is never left half emptied by surprise.
+pub fn check_delete_all<'a>(scan: &Scan, disk: &'a Disk) -> Result<Vec<&'a Item>, String> {
+    let parts: Vec<&Item> = disk.items.iter().filter(|i| i.kind != Kind::Unallocated).collect();
+    if parts.is_empty() {
+        return Err("El disco no tiene particiones que eliminar.".into());
+    }
+    for it in &parts {
+        check_delete(scan, disk, it).map_err(|why| {
+            let name = it.letter.map_or_else(|| format!("La partición {}", it.number.unwrap_or(0)), |l| format!("{l}:"));
+            format!("{name} no se puede eliminar. {why}")
+        })?;
+    }
+    Ok(parts)
+}
+
 /// Can partitions be created on this disk? Never on the Windows one, nor on one that is offline or read-only.
 pub fn check_create_disk(scan: &Scan, disk: &Disk) -> Result<(), String> {
     if disk.offline || disk.read_only {
@@ -892,6 +908,23 @@ mod tests {
             let it = item(None, kind);
             assert_eq!(check_delete(&scan(), &disk(vec![it.clone()]), &it), Ok(()), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn delete_all_takes_every_partition_or_none() {
+        let (a, b) = (item(Some('F'), Kind::Data), item(None, Kind::Primary));
+        let gap = item(None, Kind::Unallocated);
+        let d = disk(vec![a.clone(), gap, b.clone()]);
+        let got = check_delete_all(&scan(), &d).unwrap();
+        assert_eq!(got.len(), 2, "the free space is not a partition");
+
+        // One partition that cannot go refuses the whole action, and says which one.
+        let logical = item(Some('G'), Kind::Logical);
+        let why = check_delete_all(&scan(), &disk(vec![a, logical])).unwrap_err();
+        assert!(why.starts_with("G:") && why.contains("lógicas"), "{why}");
+
+        assert!(check_delete_all(&scan(), &disk(vec![])).is_err(), "nothing to delete");
+        assert!(check_delete_all(&scan(), &disk(vec![item(None, Kind::Unallocated)])).is_err());
     }
 
     #[test]

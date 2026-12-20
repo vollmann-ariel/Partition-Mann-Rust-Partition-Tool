@@ -387,3 +387,83 @@ export component TaskList inherits VerticalLayout {
         }
     }
 }
+
+// Alert inside a dialog: a tinted box with an icon, a short bold title and an explanation.
+// `danger` (red) is for what destroys data; otherwise it is an amber warning.
+export component AlertBox inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <bool> danger: true;
+    background: root.danger ? Theme.danger-soft : Theme.warn-soft;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.danger ? Theme.danger-border : Theme.pending-border;
+    // Wrapped text is not measured well inside nested layouts: the height is derived from the text length.
+    height: 34px + 18px + ceil(root.text.character-count / 62) * 17px;
+
+    HorizontalLayout {
+        padding: 14px;
+        padding-top: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Glyph { source: @image-url("icons/warn.svg"); size: 20px; tint: root.danger ? Theme.danger : Theme.warn; }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.title;
+                font-size: 14px;
+                font-weight: 700;
+                color: root.danger ? Theme.danger-text : Theme.warning-text;
+            }
+            Text {
+                text: root.text;
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// Details of the thing a dialog is about, in an inset box.
+export component InfoBox inherits Rectangle {
+    in property <[string]> lines;
+    background: Theme.bg;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    height: root.lines.length * 20px + 20px;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 2px;
+        InfoLines { lines: root.lines; }
+    }
+}
+
+// Button of a destructive action (same size as the standard one, red).
+export component DangerButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 32px;
+    min-width: 96px;
+    preferred-width: label.preferred-width + 36px;
+    border-radius: 5px;
+    background: !root.enabled ? Theme.btn-disabled-bg : (ta.has-hover ? Theme.danger-strong-hover : Theme.danger-strong);
+    label := Text {
+        text: root.text;
+        color: root.enabled ? white : Theme.icon-dim;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

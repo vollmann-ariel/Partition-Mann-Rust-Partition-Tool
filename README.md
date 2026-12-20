@@ -121,6 +121,5 @@ Only run it on a disk with nothing you care about.
 
 ## License
 
-See [LICENSE](LICENSE). The interface is built with [Slint](https://slint.dev), which is available
-under its own terms (GPL-3.0, a royalty-free license, or a commercial one); check that they fit how
-you intend to use or distribute this project.
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). The interface is
+built with [Slint](https://slint.dev), used under its GPL-3.0 option.

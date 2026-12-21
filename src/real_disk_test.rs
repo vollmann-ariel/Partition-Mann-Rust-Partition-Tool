@@ -16,6 +16,10 @@
 //!   three logical partitions. It then deletes them through `apply::run_queue`, like the "Aplicar" button
 //!   (one in the middle, then the last two, which takes the extended partition with them), compares each
 //!   step with the preview, deletes the primary one and gives the disk back empty with its original style.
+//! * `real_disk_initialize_empty_disk` needs an EMPTY, initialized disk: it switches the table to the other
+//!   style (MBR or GPT) and back through `apply::run_queue`, like the "Aplicar" button, compares each step
+//!   with the preview and gives the disk back empty with its original style (starting from GPT it goes
+//!   round twice, so the switch away from a GPT table that holds Windows' reserved partition is covered too).
 //! * `real_disk_create_format_and_cleanup` needs an EMPTY disk: it creates and formats test partitions,
 //!   runs the format, change-label and change-letter operations on them, and switches the table style
 //!   (MBR and back to GPT, which makes Windows add a 16 MiB reserved partition that is removed afterwards).
@@ -131,7 +135,9 @@ impl RestoreStyle {
             "$d = Get-Disk -Number ([int]$env:PM_DISK)\n\
              if (([string]$d.SerialNumber).Trim() -ne $env:PM_SERIAL) { throw 'This is not the test disk.' }\n\
              if ($d.PartitionStyle.ToString() -ne $env:PM_STYLE) {\n\
-                 if (@(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue).Count -ne 0) { throw 'The disk has partitions.' }\n\
+                 # Only the reserved partition that Windows added when the test took the empty disk to GPT may be there.\n\
+                 if (@(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Where-Object { $_.Type -ne 'Reserved' }).Count -ne 0) { throw 'The disk has partitions.' }\n\
+                 Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Reserved' } | Remove-Partition -Confirm:$false\n\
                  Set-Disk -Number $d.Number -PartitionStyle $env:PM_STYLE\n\
              }\n\
              # Converting an empty disk to GPT makes Windows add a reserved partition; the disk started with none.\n\
@@ -867,4 +873,64 @@ fn real_disk_delete_named_logical_partitions() {
         .expect("could not list the partitions")
     );
     println!("\nAll correct: the logical partitions and the extended one are gone; {} partition(s) untouched.", kept.len());
+}
+
+// ---------------------------------------------------------------- initializing an empty disk
+
+#[test]
+#[ignore = "writes to a real disk: see the documentation of this module"]
+fn real_disk_initialize_empty_disk() {
+    let number: u32 = var("PM_REAL_DISK").parse().expect("PM_REAL_DISK must be a number");
+    let (name, serial) = (var("PM_REAL_DISK_NAME"), var("PM_REAL_DISK_SERIAL"));
+
+    // ---- Starting conditions: it aborts before touching anything if something does not add up.
+    let (scan0, disk0) = fresh(number);
+    assert!(scan0.elevated, "administrator rights are required");
+    assert_eq!((disk0.name.as_str(), disk0.serial.as_str()), (name.as_str(), serial.as_str()), "not the expected disk");
+    assert!(!disk0.is_system && !disk0.offline && !disk0.read_only, "the disk is not suitable");
+    assert!(disk0.items.iter().all(|i| i.kind == Kind::Unallocated), "the disk must be empty");
+    let original_style = disk0.style.clone();
+    assert!(matches!(original_style.as_str(), "MBR" | "GPT"), "the disk must be initialized (it is {original_style})");
+    let others = snapshot(&scan0, number);
+    println!("Disk {number}: {} ({}), {} bytes, style {original_style}, empty", disk0.name, disk0.bus, disk0.size);
+    assert_guards_hold(&scan0);
+
+    // Puts the table style back on exit, even if the test fails (and removes the reserved partition GPT brings).
+    let restore = RestoreStyle { disk: number, serial: serial.clone(), style: original_style.clone() };
+
+    // One round is "to the other style and back". Starting from GPT the disk also goes to GPT with its reserved
+    // partition and has to leave it again, which is the case a second round covers.
+    let rounds = if original_style == "GPT" { 2 } else { 1 };
+    for round in 1..=rounds {
+        let (scan_a, disk_a) = fresh(number);
+        let (from, to) = ops::check_set_style(&scan_a, &disk_a).expect("the application would not switch this disk");
+        println!("\n== Round {round}: {} → {} ==", from.name(), to.name());
+        let queue = [QueuedOp::set_style(&disk_a, from, to)];
+        let predicted = project_all(&scan_a, &queue);
+        let (scan_b, disk_b) = apply_queue(&queue, number);
+        show(&disk_b);
+        assert_eq!(disk_b.style, to.name());
+        assert_same_shape("after the first switch", disk_of(&predicted.scan, number), &disk_b);
+        assert_eq!(snapshot(&scan_b, number), others, "other disks changed");
+
+        println!("\n== Round {round}: {} → {} (back) ==", to.name(), from.name());
+        let (back_from, back_to) = ops::check_set_style(&scan_b, &disk_b).expect("the application would not switch it back");
+        assert_eq!((back_from, back_to), (to, from));
+        let queue = [QueuedOp::set_style(&disk_b, back_from, back_to)];
+        let predicted = project_all(&scan_b, &queue);
+        let (scan_c, disk_c) = apply_queue(&queue, number);
+        show(&disk_c);
+        assert_eq!(disk_c.style, from.name());
+        assert_same_shape("after switching back", disk_of(&predicted.scan, number), &disk_c);
+        assert_eq!(snapshot(&scan_c, number), others, "other disks changed");
+    }
+
+    println!("\n== Final clean-up ==");
+    restore.run().expect("could not return the disk to its original state");
+    let (scan_z, disk_z) = fresh(number);
+    show(&disk_z);
+    assert!(disk_z.items.iter().all(|i| i.kind == Kind::Unallocated), "partitions were left over (reserved ones included)");
+    assert_eq!(disk_z.style, original_style, "the disk did not go back to its original style");
+    assert_eq!(snapshot(&scan_z, number), others, "other disks changed");
+    println!("\nAll correct: disk {number} is left empty with style {original_style}, as it was.");
 }

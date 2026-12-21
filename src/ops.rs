@@ -7,6 +7,8 @@
 //! * Deleting a partition: only the one the user chose, never on the Windows disk, never a
 //!   system/boot partition, the Windows drive or the drive this application runs from. No command
 //!   in this module cleans a disk, and `DELETE_SCRIPT` is the only one that removes a partition.
+//! * Switching the table style (MBR ⇄ GPT, "Inicializar") only on a disk with no partitions (the reserved one
+//!   Windows adds on GPT aside), never on the Windows disk, and with `Set-Disk` alone (`STYLE_SCRIPT`).
 //! * Each operation is identified against a scan (disk: name, serial and size; partition: start,
 //!   size, letter and type) and checked again against a fresh one right before running it. A
 //!   partition is found by where it starts, not by its number, so an operation can also point at a
@@ -88,6 +90,8 @@ pub enum OpKind {
     /// Removes the partition; its space becomes unallocated.
     Delete,
     Create(CreateSpec),
+    /// Rewrites the (empty) partition table of the disk in the other style: "Inicializar a GPT / MBR".
+    SetStyle { from: Style, to: Style },
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +129,16 @@ impl QueuedOp {
         }
     }
 
+    /// Operation that changes the table style of the whole disk: it acts on the disk, not on a partition.
+    pub fn set_style(disk: &Disk, from: Style, to: Style) -> QueuedOp {
+        QueuedOp {
+            disk: disk.number,
+            id: DiskId::of(disk),
+            target: Target { offset: 0, size: disk.size, letter: None, kind: Kind::Unallocated, title: "(Disco)".into() },
+            kind: OpKind::SetStyle { from, to },
+        }
+    }
+
     pub fn describe(&self) -> String {
         let letter = || self.target.letter.map_or_else(|| "la partición".to_string(), |l| format!("{l}:"));
         match &self.kind {
@@ -147,6 +161,7 @@ impl QueuedOp {
                     .collect();
                 format!("Crear {what} en el disco {} ({}): {}", self.disk, spec.style.name(), list.join(", "))
             }
+            OpKind::SetStyle { to, .. } => format!("Inicializar el disco {} como {}", self.disk, to.name()),
         }
     }
 
@@ -277,6 +292,37 @@ pub fn check_create_disk(scan: &Scan, disk: &Disk) -> Result<(), String> {
     Ok(())
 }
 
+/// "Inicializar a GPT / MBR": the style the empty disk would get, which is always the other one. Only a disk
+/// with no partitions (the reserved partition Windows adds on GPT does not count) and never the one that holds
+/// Windows. An uninitialized disk is not converted: it gets its style when its first partition is created.
+pub fn check_set_style(scan: &Scan, disk: &Disk) -> Result<(Style, Style), String> {
+    if disk.offline || disk.read_only {
+        return Err("El disco está sin conexión o es de solo lectura.".into());
+    }
+    if holds_windows(scan, disk) {
+        return Err("Este disco contiene Windows o es de arranque: de momento no se cambia su tabla de particiones.".into());
+    }
+    let from = match disk.style.to_ascii_uppercase().as_str() {
+        "MBR" => Style::Mbr,
+        "GPT" => Style::Gpt,
+        _ => return Err("El disco no está inicializado: su tabla se elige al crear la primera partición.".into()),
+    };
+    if disk.items.iter().any(|i| !matches!(i.kind, Kind::Unallocated | Kind::Msr)) {
+        return Err("El disco tiene particiones: solo se puede cambiar la tabla de un disco sin particiones.".into());
+    }
+    let to = if from == Style::Gpt { Style::Mbr } else { Style::Gpt };
+    Ok((from, to))
+}
+
+/// Text of the "initialize" operation for this disk: it names the style it would switch to.
+pub fn set_style_text(disk: &Disk) -> String {
+    match disk.style.to_ascii_uppercase().as_str() {
+        "MBR" => "Inicializar a GPT".into(),
+        "GPT" => "Inicializar a MBR".into(),
+        _ => "Inicializar disco".into(),
+    }
+}
+
 /// Free letters that can be assigned (D-Z). On a preview, the letters that earlier operations of the
 /// queue take are already counted as used and the ones they free as free.
 pub fn free_letters(scan: &Scan) -> Vec<char> {
@@ -401,6 +447,12 @@ pub fn verify(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
     if let OpKind::Create(spec) = &op.kind {
         return verify_create(scan, disk, spec);
     }
+    if let OpKind::SetStyle { from, to } = &op.kind {
+        if check_set_style(scan, disk)? != (*from, *to) {
+            return Err("El disco cambió desde que se puso en cola (su tabla de particiones es otra).".into());
+        }
+        return Ok(());
+    }
     let t = &op.target;
     let it = disk
         .items
@@ -438,7 +490,7 @@ pub fn verify(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
             Ok(())
         }
         OpKind::Delete => check_delete(scan, disk, it),
-        OpKind::Create(_) => unreachable!("handled above"),
+        OpKind::Create(_) | OpKind::SetStyle { .. } => unreachable!("handled above"),
     }
 }
 
@@ -546,6 +598,43 @@ foreach ($v in $vols) {
 }
 ";
 
+/// Switches the table of an empty disk between MBR and GPT with `Set-Disk`: no partition is created or removed
+/// by the script. It checks the disk again (name, serial, size, style) and refuses one that has anything but
+/// the reserved partition that Windows itself adds when an empty disk goes to GPT.
+const STYLE_SCRIPT: &str = "\
+$n = [int]$env:PM_DISK
+$d = Get-Disk -Number $n
+if ($d.FriendlyName -ne [string]$env:PM_NAME -or ([string]$d.SerialNumber).Trim() -ne [string]$env:PM_SERIAL -or [uint64]$d.Size -ne [uint64]$env:PM_DISK_SIZE) {
+    throw 'El disco cambió desde que se puso en cola.'
+}
+if ($d.IsOffline -or $d.IsReadOnly -or $d.IsSystem -or $d.IsBoot) {
+    throw 'El disco está sin conexión, es de solo lectura o es el de Windows.'
+}
+$style = $d.PartitionStyle.ToString()
+if ($style -ne $env:PM_DISK_STYLE) { throw 'La tabla de particiones del disco cambió.' }
+$known = @('GPT', 'MBR')
+if ($known -notcontains $style -or $known -notcontains $env:PM_STYLE -or $env:PM_STYLE -eq $style) {
+    throw 'Cambio de tabla de particiones no válido.'
+}
+$others = @(Get-Partition -DiskNumber $n -ErrorAction SilentlyContinue | Where-Object { ([string]$_.Type) -ne 'Reserved' })
+if ($others.Count -ne 0) {
+    throw 'El disco tiene particiones: no se puede cambiar el estilo de su tabla.'
+}
+Set-Disk -Number $n -PartitionStyle $env:PM_STYLE
+";
+
+/// Environment variables that `STYLE_SCRIPT` receives.
+fn style_env(op: &QueuedOp, from: Style, to: Style) -> Vec<(&'static str, String)> {
+    vec![
+        ("PM_DISK", op.disk.to_string()),
+        ("PM_NAME", op.id.name.clone()),
+        ("PM_SERIAL", op.id.serial.clone()),
+        ("PM_DISK_SIZE", op.id.size.to_string()),
+        ("PM_DISK_STYLE", from.name().to_string()),
+        ("PM_STYLE", to.name().to_string()),
+    ]
+}
+
 /// Environment variables that identify the disk and the partition for `FIND_PARTITION`.
 fn partition_env(op: &QueuedOp) -> Vec<(&'static str, String)> {
     vec![
@@ -620,7 +709,20 @@ pub fn check_done(scan: &Scan, op: &QueuedOp) -> Result<(), String> {
                 return Err(format!("La partición no recibió la letra {new}:."));
             }
         }
-        OpKind::Delete | OpKind::Create(_) => {}
+        OpKind::Delete | OpKind::Create(_) | OpKind::SetStyle { .. } => {}
+    }
+    Ok(())
+}
+
+/// Checks, with a scan made after switching the table, that the disk has the new style and nothing on it
+/// besides the reserved partition (which only GPT has).
+pub fn check_style_done(scan: &Scan, disk: u32, to: Style) -> Result<(), String> {
+    let d = scan.disks.iter().find(|d| d.number == disk).ok_or("El disco desapareció tras cambiar su tabla.")?;
+    if !d.style.eq_ignore_ascii_case(to.name()) {
+        return Err(format!("Tras la operación el disco tiene tabla {} en vez de {}.", d.style, to.name()));
+    }
+    if d.items.iter().any(|i| !matches!(i.kind, Kind::Unallocated | Kind::Msr)) {
+        return Err("Tras cambiar la tabla el disco tiene particiones que no se esperaban.".into());
     }
     Ok(())
 }
@@ -689,6 +791,12 @@ pub fn execute(op: &QueuedOp, before: &Scan) -> Result<Scan, String> {
         check_created(&after, op.disk, spec)?;
         return Ok(after);
     }
+    if let OpKind::SetStyle { from, to } = &op.kind {
+        run_powershell(STYLE_SCRIPT, &style_env(op, *from, *to))?;
+        let after = crate::disks::scan()?;
+        check_style_done(&after, op.disk, *to)?;
+        return Ok(after);
+    }
     let mut env = partition_env(op);
     let body = match &op.kind {
         OpKind::Format { fs, label } => {
@@ -705,7 +813,7 @@ pub fn execute(op: &QueuedOp, before: &Scan) -> Result<Scan, String> {
             "$p | Set-Partition -NewDriveLetter $env:PM_NEW"
         }
         OpKind::Delete => DELETE_SCRIPT,
-        OpKind::Create(_) => unreachable!("handled above"),
+        OpKind::Create(_) | OpKind::SetStyle { .. } => unreachable!("handled above"),
     };
     run_powershell(&format!("{FIND_PARTITION}{body}"), &env)?;
     let after = crate::disks::scan()?;
@@ -1331,6 +1439,107 @@ mod tests {
         let (two, three) = (mbr(2), mbr(3));
         assert!(verify(&scan_with(two.clone()), &create_op(&two)).is_ok());
         assert!(verify(&scan_with(three.clone()), &create_op(&three)).unwrap_err().contains("4"));
+    }
+
+    #[test]
+    fn set_style_flips_an_empty_disk_to_the_other_style() {
+        for (style, from, to) in [("MBR", Style::Mbr, Style::Gpt), ("GPT", Style::Gpt, Style::Mbr)] {
+            let mut d = blank_disk();
+            d.style = style.into();
+            assert_eq!(check_set_style(&scan_with(d.clone()), &d), Ok((from, to)), "{style}");
+            let op = QueuedOp::set_style(&d, from, to);
+            assert!(verify(&scan_with(d.clone()), &op).is_ok(), "{style}");
+            assert_eq!(op.describe(), format!("Inicializar el disco 1 como {}", to.name()));
+            assert!(!op.is_destructive(), "an empty disk loses nothing");
+        }
+        let mut d = blank_disk();
+        d.style = "MBR".into();
+        assert_eq!(set_style_text(&d), "Inicializar a GPT");
+        d.style = "GPT".into();
+        assert_eq!(set_style_text(&d), "Inicializar a MBR");
+        d.style = "RAW".into();
+        assert_eq!(set_style_text(&d), "Inicializar disco");
+    }
+
+    #[test]
+    fn set_style_leaves_out_what_is_not_an_empty_initialized_disk() {
+        // Any partition, a disk that is not initialized, one that is offline or read-only, and the Windows disk.
+        let used = disk_with_one_partition();
+        assert!(check_set_style(&scan_with(used.clone()), &used).unwrap_err().contains("particiones"));
+        let mut raw = blank_disk();
+        raw.style = "RAW".into();
+        assert!(check_set_style(&scan_with(raw.clone()), &raw).unwrap_err().contains("no está inicializado"));
+        for change in [|d: &mut Disk| d.offline = true, |d: &mut Disk| d.read_only = true] {
+            let mut d = blank_disk();
+            change(&mut d);
+            assert!(check_set_style(&scan_with(d.clone()), &d).is_err());
+        }
+        let mut windows = blank_disk();
+        windows.is_system = true;
+        assert!(check_set_style(&scan_with(windows.clone()), &windows).unwrap_err().contains("Windows"));
+        let mut boot = disk_with_one_partition();
+        boot.items[0].is_boot = true;
+        assert!(check_set_style(&scan_with(boot.clone()), &boot).is_err());
+    }
+
+    #[test]
+    fn the_reserved_partition_of_an_empty_gpt_disk_does_not_count_as_a_partition() {
+        let mut d = blank_disk();
+        let mut msr = item(None, Kind::Msr);
+        msr.offset = 17_408;
+        msr.size = 16 * MIB - 17_408;
+        d.items.insert(0, msr);
+        assert_eq!(check_set_style(&scan_with(d.clone()), &d), Ok((Style::Gpt, Style::Mbr)));
+        // With anything else next to it, it does.
+        let mut with_data = d.clone();
+        with_data.items.insert(1, item(Some('E'), Kind::Data));
+        assert!(check_set_style(&scan_with(with_data.clone()), &with_data).is_err());
+    }
+
+    #[test]
+    fn a_queued_set_style_is_refused_once_the_disk_is_not_as_it_was() {
+        let mut d = blank_disk();
+        d.style = "MBR".into();
+        let op = QueuedOp::set_style(&d, Style::Mbr, Style::Gpt);
+        // Someone already converted it, or put a partition on it, or it is another disk.
+        let mut now_gpt = d.clone();
+        now_gpt.style = "GPT".into();
+        assert!(verify(&scan_with(now_gpt), &op).is_err());
+        let mut used = disk_with_one_partition();
+        used.style = "MBR".into();
+        assert!(verify(&scan_with(used), &op).is_err());
+        let mut other = d.clone();
+        other.serial = "OTHER".into();
+        assert!(verify(&scan_with(other), &op).unwrap_err().contains("cambió"));
+    }
+
+    #[test]
+    fn the_style_after_check_wants_the_new_table_and_nothing_else_on_the_disk() {
+        let mut d = blank_disk();
+        d.style = "MBR".into();
+        assert!(check_style_done(&scan_with(d.clone()), 1, Style::Mbr).is_ok());
+        assert!(check_style_done(&scan_with(d.clone()), 1, Style::Gpt).unwrap_err().contains("MBR"));
+        assert!(check_style_done(&scan_with(d), 2, Style::Mbr).is_err(), "the disk is gone");
+        let used = disk_with_one_partition();
+        assert!(check_style_done(&scan_with(used), 1, Style::Gpt).is_err());
+    }
+
+    #[test]
+    fn style_script_only_switches_the_table_and_gets_everything_from_the_environment() {
+        for banned in ["Clear-Disk", "Remove-Partition", "Remove-Volume", "Reset-PhysicalDisk", "diskpart", "-RemoveData", "Format-Disk", "New-Partition"] {
+            assert!(!STYLE_SCRIPT.contains(banned), "the script must not use {banned}");
+        }
+        assert_eq!(STYLE_SCRIPT.matches("Set-Disk").count(), 1);
+        for needed in ["$env:PM_SERIAL", "$env:PM_NAME", "$env:PM_DISK_SIZE", "$env:PM_DISK_STYLE", "$env:PM_STYLE", "IsSystem"] {
+            assert!(STYLE_SCRIPT.contains(needed), "the script must check {needed}");
+        }
+        // It looks at the partitions before it switches, so a disk with data is never rewritten.
+        let at = |s: &str| STYLE_SCRIPT.find(s).unwrap_or_else(|| panic!("missing {s}"));
+        assert!(at("Get-Partition") < at("Set-Disk"));
+        let d = blank_disk();
+        let env = style_env(&QueuedOp::set_style(&d, Style::Gpt, Style::Mbr), Style::Gpt, Style::Mbr);
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!((get("PM_DISK_STYLE").as_str(), get("PM_STYLE").as_str(), get("PM_SERIAL").as_str()), ("GPT", "MBR", "SN-TEST"));
     }
 
     #[test]

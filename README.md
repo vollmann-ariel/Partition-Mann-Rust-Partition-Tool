@@ -24,8 +24,9 @@ read-only mode; start it with `--simulate` to check every operation without writ
 | Disk and partition map, per-partition details, health and Windows 11 readiness summary, BitLocker padlock (closed: protected or locked; open: encrypted, or partly, with the protection off) | Real (read-only) |
 | **Split disk / Create partition** (size, free space before and after, primary or logical layout, file system, label, drive letter, cluster size, MBR or GPT for an empty or uninitialized disk) | Real (primary partitions only; logical partitions are shown in the planner but refused when applying) |
 | **Format**, **change label**, **change drive letter**, **delete partition**, **delete all** (queues one delete per partition of the chosen disk; it is refused as a whole if any of them cannot be deleted) | Real (deleting is refused for the disk that holds Windows, for system / boot partitions, for the Windows drive and for the drive the app runs from; deleting a logical partition of an MBR disk also removes the extended partition that held it once it is empty) |
+| **Initialize to GPT / MBR** (switches the partition table of a disk that has no partitions to the other style; the item is dimmed, with the reason, for any disk that has partitions, is not initialized or holds Windows) | Real |
 | **Stacked changes**: everything you queue is drawn on the disk map right away (pending partitions are marked in amber), and the next change is planned on that result, so you can create, label, format, re-letter and delete one on top of the other and apply the whole list in one go | Real |
-| Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
+| Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT keeping the data, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
 
 The interface language is Spanish.
 
@@ -46,7 +47,8 @@ re-lettered, a disk added or removed). It never refreshes on its own, so a plan 
 - Deleting is not offered on the disk that holds Windows at all, not even for its data partitions.
 - Applying stops at the first operation that fails; the ones after it are not run and the queue is
   emptied, so what is left has to be queued again.
-- The partition style (MBR / GPT) can only be changed on a disk with no partitions. When an empty disk
+- The partition style (MBR / GPT) can only be changed on a disk with no partitions, either with
+  "Initialize to GPT / MBR" or when creating the first partition. When an empty disk
   is converted to GPT, Windows adds a 16 MB reserved partition at the start, so the planner keeps the
   first 16 MiB free on an empty disk that is not GPT yet only when the new table is going to be GPT (an
   empty MBR disk that stays MBR gets the whole space).
@@ -114,7 +116,7 @@ cargo test
 The regular suite covers the planner, the validation rules and the verification of every operation.
 A few tests start PowerShell but none touches a disk.
 
-There are also three tests that **write to a real disk**. They are ignored by default and refuse to
+There are also six tests that **write to a real disk**. They are ignored by default and refuse to
 start unless you point them at a disk identified by number, model name and serial number, and run
 them elevated.
 
@@ -128,6 +130,13 @@ them elevated.
 - `real_disk_delete_named_partition` deletes one partition you name (by start position and drive
   letter, through the same function as the Apply button), and only if it is the only partition on the
   disk.
+- `real_disk_delete_logical_partitions` and `real_disk_delete_named_logical_partitions` delete logical
+  partitions of an MBR disk through the same function as the Apply button, and check that the extended
+  partition stays while it holds one and goes with the last. The first needs an *empty* disk and builds
+  its own layout; the second only deletes the logical partitions you name.
+- `real_disk_initialize_empty_disk` needs an *empty* initialized disk: it switches the table to the other
+  style and back through the same function as the Apply button, comparing each step with the preview,
+  and leaves the disk empty with its original style.
 - `real_disk_create_format_and_cleanup` needs an *empty* disk. It creates partitions with three file
   systems (NTFS, FAT32 and exFAT, with and without a drive letter), changes label, letter and file
   system on them, converts the empty disk to MBR and back to GPT while creating partitions, and then

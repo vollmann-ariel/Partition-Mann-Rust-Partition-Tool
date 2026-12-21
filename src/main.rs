@@ -328,6 +328,8 @@ fn sync_selection(ui: &MainWindow, st: &State) {
         ui.set_dsel_lines(strings(disk_lines(disk)));
         ui.set_reason_split(plan_blocker(scan, disk, None).unwrap_or_default().into());
         ui.set_reason_delete_all(ops::check_delete_all(scan, disk).err().unwrap_or_default().into());
+        ui.set_reason_init(ops::check_set_style(scan, disk).err().unwrap_or_default().into());
+        ui.set_init_text(ops::set_style_text(disk).into());
         return;
     }
     let Some((disk, it)) = st.item(ui.get_selected()) else {
@@ -706,6 +708,37 @@ fn build_delete_all(st: &State) -> Result<Vec<QueuedOp>, String> {
     Ok(list)
 }
 
+/// "Inicializar a GPT / MBR" on the chosen disk.
+fn build_set_style(st: &State) -> Result<QueuedOp, String> {
+    if st.scan.is_none() {
+        return Err("Aún no se han leído los discos.".into());
+    }
+    let scan = &st.view.scan;
+    let disk = st
+        .selected_disk
+        .and_then(|n| scan.disks.iter().find(|d| d.number == n))
+        .ok_or("No hay ningún disco seleccionado.")?;
+    let (from, to) = ops::check_set_style(scan, disk)?;
+    let op = QueuedOp::set_style(disk, from, to);
+    ops::verify(scan, &op)?;
+    Ok(op)
+}
+
+/// What the "initialize" dialog tells about the style the disk is going to get.
+fn set_style_note(to: plan::Style) -> &'static str {
+    match to {
+        plan::Style::Gpt => {
+            "El disco tendrá una tabla GPT: admite más de 2 TB y más de 4 particiones, y la usan los equipos con \
+             UEFI. Windows añade una partición reservada de 16 MB al principio. Una BIOS clásica no arranca \
+             desde GPT. Se escribe al pulsar Aplicar."
+        }
+        plan::Style::Mbr => {
+            "El disco tendrá una tabla MBR: la leen todos los sistemas, pero admite como máximo 2 TB y 4 \
+             particiones primarias (o 3 y una extendida). Se escribe al pulsar Aplicar."
+        }
+    }
+}
+
 /// Builds the operation the dialog asked for on the selected partition. It is planned on the preview of
 /// the queue, so it can also be about a partition that an operation already queued is going to create.
 fn build_op(st: &State, id: i32, kind: &str, a: &str, b: &str) -> Result<QueuedOp, String> {
@@ -860,6 +893,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
+            if kind == "set-style" {
+                let scan = &st.view.scan;
+                let Some(disk) = st.selected_disk.and_then(|n| scan.disks.iter().find(|d| d.number == n)) else { return };
+                match ops::check_set_style(scan, disk) {
+                    Ok((from, to)) => {
+                        ui.set_dlg_lines(strings([
+                            format!("Disco {}: {}", disk.number, disk.name),
+                            format!("Capacidad: {}", fmt_bytes(disk.size)),
+                            format!("Tabla: {} → {}", from.name(), to.name()),
+                        ]));
+                        ui.set_dlg_note(set_style_note(to).into());
+                        ui.set_dialog("set-style".into());
+                    }
+                    Err(e) => {
+                        ui.set_dlg_message(e.into());
+                        ui.set_dialog("message".into());
+                    }
+                }
+                return;
+            }
             let scan = &st.view.scan;
             let Some((disk, it)) = st.item(ui.get_selected()) else {
                 return;
@@ -928,7 +981,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
-            match build_op(&st, ui.get_selected(), &kind, &a, &b) {
+            let built = if kind == "set-style" { build_set_style(&st) } else { build_op(&st, ui.get_selected(), &kind, &a, &b) };
+            match built {
                 Ok(op) => {
                     ui.set_status(format!("En cola: {}", op.describe()).into());
                     st.undone.clear();
@@ -1603,6 +1657,35 @@ mod tests {
         assert!(build_op(&st, row_at(&st, MIB), "delete", "", "").unwrap_err().contains("aplicación"));
         // ...and an operation nobody knows about is too.
         assert!(build_op(&st, row_at(&st, 20 * GIB + MIB), "borrar", "", "").is_err());
+    }
+
+    #[test]
+    fn initializing_is_built_for_the_selected_empty_disk_and_follows_the_queue() {
+        let mut st = state(vec![empty_disk()]);
+        // Nothing is selected, or the disk has partitions: nothing to build.
+        assert!(build_set_style(&st).unwrap_err().contains("ningún disco"));
+        st.selected_disk = Some(0);
+        let op = build_set_style(&st).unwrap();
+        assert_eq!(op.describe(), "Inicializar el disco 0 como MBR");
+        queue(&mut st, op);
+        // The preview is MBR now, so the next one flips it back, and the disk shows no reserved partition.
+        assert_eq!(st.view.scan.disks[0].style, "MBR");
+        let back = build_set_style(&st).unwrap();
+        assert_eq!(back.describe(), "Inicializar el disco 0 como GPT");
+        queue(&mut st, back);
+        assert_eq!(st.view.scan.disks[0].style, "GPT");
+        assert!(st.view.scan.disks[0].items.iter().any(|i| i.kind == Kind::Msr), "the reserved partition of a new GPT table");
+
+        let mut st = state(vec![disk_with_two_partitions()]);
+        st.selected_disk = Some(0);
+        assert!(build_set_style(&st).unwrap_err().contains("particiones"));
+        // Once the queue empties the disk, the style can be switched in the same queue.
+        for op in build_delete_all(&st).unwrap() {
+            queue(&mut st, op);
+        }
+        let op = build_set_style(&st).unwrap();
+        queue(&mut st, op);
+        assert_eq!(st.view.scan.disks[0].style, "MBR");
     }
 
     #[test]

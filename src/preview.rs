@@ -63,6 +63,24 @@ fn new_item(number: u32, offset: u64, size: u64, kind: Kind) -> Item {
     }
 }
 
+/// Gives an empty disk the table style `to` (`items` are its partitions, taken out of the disk). Going to GPT
+/// makes Windows add a Microsoft Reserved partition that takes up everything from the table up to 16 MiB
+/// (checked on a real disk); a MBR table has no such partition, so the one a GPT disk had goes with the table.
+fn switch_style(disk: &mut Disk, items: &mut Vec<Item>, touched: &mut Touched, to: Style) {
+    if disk.style.eq_ignore_ascii_case(to.name()) {
+        return;
+    }
+    disk.style = to.name().to_string();
+    items.retain(|i| i.kind != Kind::Msr);
+    touched.remove(&(disk.number, GPT_TABLE));
+    if to == Style::Gpt {
+        let mut msr = new_item(next_number(items), GPT_TABLE, GPT_RESERVED - GPT_TABLE, Kind::Msr);
+        msr.fs = "Otro".into();
+        items.push(msr);
+        touched.insert((disk.number, GPT_TABLE));
+    }
+}
+
 /// Applies one operation to the scan, if it fits the state the scan describes.
 pub fn step(scan: &mut Scan, touched: &mut Touched, op: &QueuedOp) -> Result<(), String> {
     ops::verify(scan, op)?;
@@ -109,19 +127,14 @@ pub fn step(scan: &mut Scan, touched: &mut Touched, op: &QueuedOp) -> Result<(),
             disk.items = with_gaps(std::mem::take(&mut disk.items), disk.size);
             touched.remove(&key);
         }
+        OpKind::SetStyle { to, .. } => {
+            let mut items = std::mem::take(&mut disk.items);
+            switch_style(disk, &mut items, touched, *to);
+            disk.items = with_gaps(items, disk.size);
+        }
         OpKind::Create(spec) => {
             let mut items = std::mem::take(&mut disk.items);
-            if !disk.style.eq_ignore_ascii_case(spec.style.name()) {
-                disk.style = spec.style.name().to_string();
-                if spec.style == Style::Gpt {
-                    // Converting an empty disk to GPT makes Windows add a Microsoft Reserved partition that
-                    // takes up everything from the table up to 16 MiB (checked on a real disk).
-                    let mut msr = new_item(next_number(&items), GPT_TABLE, GPT_RESERVED - GPT_TABLE, Kind::Msr);
-                    msr.fs = "Otro".into();
-                    items.push(msr);
-                    touched.insert((op.disk, GPT_TABLE));
-                }
-            }
+            switch_style(disk, &mut items, touched, spec.style);
             // On MBR they come out as primaries (the script asks for it), on GPT as basic data partitions.
             let kind = if spec.style == Style::Mbr { Kind::Primary } else { Kind::Data };
             for v in &spec.volumes {
@@ -481,6 +494,44 @@ mod tests {
         // An empty GPT disk that stays GPT adds nothing either.
         let q = [create(&r, Style::Gpt, |s| vec![vol(s, 10 * GIB, None, "NTFS", "")])];
         assert!(project(&r, &q).0.scan.disks[0].items.iter().all(|i| i.kind != Kind::Msr));
+    }
+
+    #[test]
+    fn initializing_an_empty_disk_flips_its_style_and_only_gpt_gets_the_reserved_partition() {
+        let r = blank("MBR");
+        let to_gpt = QueuedOp::set_style(&r.disks[0], Style::Mbr, Style::Gpt);
+        let (view, fit, why) = project(&r, std::slice::from_ref(&to_gpt));
+        assert_eq!((fit, why), (1, None));
+        let d = &view.scan.disks[0];
+        assert_eq!(d.style, "GPT");
+        assert_eq!((d.items[0].kind, d.items[0].offset, d.items[0].offset + d.items[0].size), (Kind::Msr, GPT_TABLE, GPT_RESERVED));
+        assert_eq!((d.items[1].kind, d.items[1].offset), (Kind::Unallocated, GPT_RESERVED), "free space starts after it");
+        assert!(view.touched.contains(&(1, GPT_TABLE)));
+
+        // Back to MBR: the table and its reserved partition are gone, and the disk is one free gap again.
+        let back = QueuedOp::set_style(&view.scan.disks[0], Style::Gpt, Style::Mbr);
+        let (view, fit, why) = project(&r, &[to_gpt.clone(), back]);
+        assert_eq!((fit, why), (2, None));
+        let d = &view.scan.disks[0];
+        assert_eq!(d.style, "MBR");
+        assert_eq!(layout(&view.scan), layout(&r), "the disk is as it was before");
+        assert!(view.touched.is_empty());
+
+        // A partition can be created on the freshly initialized disk, with no second reserved partition.
+        let (view, ..) = project(&r, std::slice::from_ref(&to_gpt));
+        let make = create(&view.scan, Style::Gpt, |s| vec![vol(s, 10 * GIB, Some('E'), "NTFS", "")]);
+        let (view, fit, why) = project(&r, &[to_gpt.clone(), make]);
+        assert_eq!((fit, why), (2, None));
+        assert_eq!(view.scan.disks[0].items.iter().filter(|i| i.kind == Kind::Msr).count(), 1);
+
+        // Once it has a partition the style is locked: the same operation no longer fits.
+        let flip = QueuedOp::set_style(&view.scan.disks[0], Style::Gpt, Style::Mbr);
+        let mut q = vec![to_gpt];
+        q.push(create(&project(&r, &q).0.scan, Style::Gpt, |s| vec![vol(s, 10 * GIB, None, "NTFS", "")]));
+        q.push(flip);
+        let (_, fit, why) = project(&r, &q);
+        assert_eq!(fit, 2);
+        assert!(why.unwrap().contains("particiones"));
     }
 
     #[test]

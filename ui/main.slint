@@ -89,8 +89,11 @@ export component MainWindow inherits Window {
     in property <string> reason-split: "";
     in property <string> reason-delete: "";
     in property <string> reason-delete-all: "";
+    in property <string> reason-init: "";
+    in property <string> init-text: "Inicializar disco";
     in property <[string]> dlg-lines;
     in property <string> dlg-heading: "";
+    in property <string> dlg-note: "";
     // Panel of the chosen disk
     in property <bool> has-disk-selection: false;
     in property <string> dsel-title: "";
@@ -445,6 +448,8 @@ export component MainWindow inherits Window {
                                             DiskOps {
                                                 reason-split: root.reason-split;
                                                 reason-delete-all: root.reason-delete-all;
+                                                init-text: root.init-text;
+                                                reason-init: root.reason-init;
                                                 plan-open(kind) => { root.plan-open(kind); }
                                                 open-op(kind) => { root.open-op(kind); }
                                             }
@@ -699,6 +704,25 @@ export component MainWindow inherits Window {
                 }
             }
 
+            if root.dialog == "set-style": ModalCard {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                title: root.init-text;
+                AlertBox {
+                    danger: false;
+                    title: "Se escribirá una tabla de particiones nueva";
+                    text: root.dlg-note;
+                }
+                InfoBox { lines: root.dlg-lines; }
+                if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancelar"; clicked => { root.dialog = ""; } }
+                    Button { text: "Añadir a la cola"; primary: true; clicked => { root.queue-op("set-style", "", ""); } }
+                }
+            }
+
             if root.dialog == "apply": ModalCard {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
@@ -792,6 +816,8 @@ export component MainWindow inherits Window {
         reason-split: root.reason-split;
         reason-delete: root.reason-delete;
         reason-delete-all: root.reason-delete-all;
+        init-text: root.init-text;
+        reason-init: root.reason-init;
         plan-open(kind) => { root.plan-open(kind); }
         open-op(kind) => { root.open-op(kind); }
     }

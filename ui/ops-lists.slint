@@ -9,6 +9,9 @@ export component DiskOps inherits VerticalLayout {
     in property <bool> menu: false;
     in property <string> reason-split;
     in property <string> reason-delete-all;
+    // Switches an empty disk between MBR and GPT; the text names the style it would switch to.
+    in property <string> init-text;
+    in property <string> reason-init;
     callback plan-open(string);
     callback open-op(string);
     spacing: 0px;
@@ -17,6 +20,7 @@ export component DiskOps inherits VerticalLayout {
     OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Particionar el disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
     OpRow { menu: root.menu; icon: @image-url("icons/resize.svg"); text: "Ajustar la distribución del disco"; usable: false; }
     OpRow { menu: root.menu; icon: @image-url("icons/trash.svg"); text: "Borrar todo"; usable: root.reason-delete-all == ""; hint: root.reason-delete-all; clicked => { root.open-op("delete-all"); } }
+    OpRow { menu: root.menu; icon: @image-url("icons/convert.svg"); text: root.init-text; usable: root.reason-init == ""; hint: root.reason-init; clicked => { root.open-op("set-style"); } }
     OpRow { menu: root.menu; icon: @image-url("icons/erase.svg"); text: "Limpiar disco"; usable: false; }
 }
 
@@ -85,6 +89,8 @@ export component ContextMenu inherits Rectangle {
     in property <string> reason-split;
     in property <string> reason-delete;
     in property <string> reason-delete-all;
+    in property <string> init-text;
+    in property <string> reason-init;
     callback plan-open(string);
     callback open-op(string);
 
@@ -93,7 +99,7 @@ export component ContextMenu inherits Rectangle {
     private property <length> pop-y: 0px;
     // One 34 px row per usable operation (keep in step with the lists above), or the single "none" row.
     private property <int> count: root.disk
-        ? (root.reason-split == "" ? 1 : 0) + (root.reason-delete-all == "" ? 1 : 0)
+        ? (root.reason-split == "" ? 1 : 0) + (root.reason-delete-all == "" ? 1 : 0) + (root.reason-init == "" ? 1 : 0)
         : root.free-space
             ? (root.reason-split == "" ? 3 : 0)
             : (root.reason-delete == "" ? 1 : 0) + (root.reason-format == "" ? 1 : 0) + (root.reason-label == "" ? 1 : 0) + (root.reason-letter == "" ? 1 : 0);
@@ -140,6 +146,8 @@ export component ContextMenu inherits Rectangle {
                     menu: true;
                     reason-split: root.reason-split;
                     reason-delete-all: root.reason-delete-all;
+                    init-text: root.init-text;
+                    reason-init: root.reason-init;
                     plan-open(kind) => { root.plan-open(kind); }
                     open-op(kind) => { root.open-op(kind); }
                 }

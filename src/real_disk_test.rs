@@ -776,7 +776,7 @@ fn real_disk_delete_logical_partitions() {
 
 /// Deletes the logical partitions the user named, found by start and drive letter, on an MBR disk that may hold
 /// other partitions (they are never touched). `PM_REAL_LOGICALS` lists ALL the logical partitions of the disk as
-/// `offset:letter` pairs, in disk order, so that deleting them takes the extended partition too. It deletes all
+/// `offset:letter` pairs (`-` for one without a letter), in disk order, so that deleting them takes the extended partition too. It deletes all
 /// but the last one first (the extended partition has to stay) and the last one on its own (it has to go with it),
 /// both through `apply::run_queue`, like the "Aplicar" button, and compares each step with the preview.
 #[test]
@@ -784,11 +784,11 @@ fn real_disk_delete_logical_partitions() {
 fn real_disk_delete_named_logical_partitions() {
     let number: u32 = var("PM_REAL_DISK").parse().expect("PM_REAL_DISK must be a number");
     let (name, serial) = (var("PM_REAL_DISK_NAME"), var("PM_REAL_DISK_SERIAL"));
-    let named: Vec<(u64, char)> = var("PM_REAL_LOGICALS")
+    let named: Vec<(u64, Option<char>)> = var("PM_REAL_LOGICALS")
         .split(',')
         .map(|pair| {
             let (offset, letter) = pair.split_once(':').expect("PM_REAL_LOGICALS is a list of offset:letter");
-            (offset.trim().parse().expect("the offset is a number"), letter.trim().chars().next().expect("empty letter"))
+            (offset.trim().parse().expect("the offset is a number"), letter.trim().chars().next().filter(|c| *c != '-'))
         })
         .collect();
     assert!(named.len() >= 2, "name at least two logical partitions, to see the extended partition stay and then go");
@@ -805,7 +805,7 @@ fn real_disk_delete_named_logical_partitions() {
     assert_eq!(on_disk, named.iter().map(|n| n.0).collect::<Vec<_>>(), "the named partitions are not exactly the logical ones of the disk");
     for &(offset, letter) in &named {
         let it = item_at(&disk0, offset);
-        assert_eq!((it.kind, it.letter), (Kind::Logical, Some(letter)), "the partition at {offset} is not the expected logical one");
+        assert_eq!((it.kind, it.letter), (Kind::Logical, letter), "the partition at {offset} is not the expected logical one");
         ops::check_delete(&scan0, &disk0, it).expect("the application would not delete this partition");
     }
     let kept: Vec<Item> = disk0.items.iter().filter(|i| i.number.is_some() && i.kind != Kind::Logical).cloned().collect();
@@ -835,14 +835,14 @@ fn real_disk_delete_named_logical_partitions() {
     assert_same_shape("after the first deletions", disk_of(&predicted1.scan, number), &disk1);
     assert_eq!(disk1.extended, disk0.extended, "the extended partition must stay while a logical partition is left");
     assert_kept(&kept, &disk1);
-    assert_eq!(item_at(&disk1, last.0).letter, Some(last.1), "the last logical partition changed");
+    assert_eq!(item_at(&disk1, last.0).letter, last.1, "the last logical partition changed");
     assert_eq!(snapshot(&scan1, number), others, "other disks changed");
-    for &(_, letter) in first_ones {
+    for letter in first_ones.iter().filter_map(|n| n.1) {
         assert!(!scan1.used_letters.contains(&letter), "the letter {letter}: was not freed");
     }
 
     // ---- Phase 2: the last one, which takes the extended partition with it.
-    println!("\n== Phase 2: delete the last logical partition ({}:); the extended one must go with it ==", last.1);
+    println!("\n== Phase 2: delete the last logical partition (letter {:?}); the extended one must go with it ==", last.1);
     let queue2 = [on_preview(&project_all(&scan1, &[]), number, last.0, OpKind::Delete)];
     only_named(&queue2);
     let predicted2 = project_all(&scan1, &queue2);
@@ -855,7 +855,9 @@ fn real_disk_delete_named_logical_partitions() {
     assert_eq!(disk2.style, "MBR", "the table style changed");
     assert_kept(&kept, &disk2);
     assert_eq!(snapshot(&scan2, number), others, "other disks changed");
-    assert!(!scan2.used_letters.contains(&last.1), "the letter {}: was not freed", last.1);
+    if let Some(letter) = last.1 {
+        assert!(!scan2.used_letters.contains(&letter), "the letter {letter}: was not freed");
+    }
     println!(
         "   what Windows reports now:\n{}",
         disks::run_powershell(

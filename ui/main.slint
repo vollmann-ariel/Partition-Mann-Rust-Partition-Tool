@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { Row, DiskItem, DiagItem, PlanState } from "types.slint";
 import { Glyph, GlyphSlot, NavItem, IconButton, PrimaryButton, OpRow, CellText, ModalCard, PanelTitle, InfoLines, WindowButton, TaskList, AlertBox, InfoBox, DangerButton } from "components.slint";
 import { DiskCard, LegendItem } from "disk-widgets.slint";
+import { DiskOps, PartOps, ContextMenu } from "ops-lists.slint";
 import { PlanDialog } from "plan-dialog.slint";
 import { Select, TextField } from "inputs.slint";
 import { HomePage, ClonePage, ConvertPage, RecoverPage, BootPage, CleanPage, ToolsPage } from "pages.slint";
@@ -15,6 +16,8 @@ component TableRow inherits Rectangle {
     in property <bool> selected;
     in property <bool> alt;
     callback clicked();
+    // Right click, with the position in window coordinates.
+    callback context(length, length);
     height: root.data.header ? 34px : 32px;
     background: root.data.header ? (root.selected ? Theme.row-selected : Theme.table-head)
         : root.selected ? Theme.row-selected
@@ -40,6 +43,11 @@ component TableRow inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -148,6 +156,11 @@ export component MainWindow inherits Window {
     callback clear-queue();
     callback minimize();
     callback quit();
+
+    // Right click: the caller selects what was clicked first, then the menu opens next to the pointer.
+    function open-menu(x: length, y: length) {
+        menu.open(x, y, root.width, root.height);
+    }
 
     // Shows a notice with its own title (the screens not implemented yet use it).
     function show-notice(title: string, message: string) {
@@ -349,6 +362,8 @@ export component MainWindow inherits Window {
                                             disk-selected: root.selected-disk == di;
                                             pick(id) => { root.select(id); }
                                             pick-disk => { root.select-disk(di); }
+                                            context-disk(x, y) => { root.select-disk(di); root.open-menu(x, y); }
+                                            context-part(id, x, y) => { root.select(id); root.open-menu(x, y); }
                                         }
                                     }
                                 }
@@ -386,6 +401,14 @@ export component MainWindow inherits Window {
                                                     root.select(r.id);
                                                 }
                                             }
+                                            context(x, y) => {
+                                                if (r.header) {
+                                                    root.select-disk(r.disk);
+                                                } else {
+                                                    root.select(r.id);
+                                                }
+                                                root.open-menu(x, y);
+                                            }
                                         }
                                     }
                                 }
@@ -419,11 +442,12 @@ export component MainWindow inherits Window {
                                             }
                                             if root.show-info: InfoLines { lines: root.dsel-lines; }
                                             Rectangle { height: 6px; }
-                                            OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar"; usable: false; }
-                                            OpRow { icon: @image-url("icons/partition.svg"); text: "Particionar el disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
-                                            OpRow { icon: @image-url("icons/resize.svg"); text: "Ajustar la distribución del disco"; usable: false; }
-                                            OpRow { icon: @image-url("icons/trash.svg"); text: "Borrar todo"; usable: root.reason-delete-all == ""; hint: root.reason-delete-all; clicked => { root.open-op("delete-all"); } }
-                                            OpRow { icon: @image-url("icons/erase.svg"); text: "Limpiar disco"; usable: false; }
+                                            DiskOps {
+                                                reason-split: root.reason-split;
+                                                reason-delete-all: root.reason-delete-all;
+                                                plan-open(kind) => { root.plan-open(kind); }
+                                                open-op(kind) => { root.open-op(kind); }
+                                            }
                                             Rectangle {
                                                 height: 30px;
                                                 Text {
@@ -448,42 +472,16 @@ export component MainWindow inherits Window {
                                             }
                                             if root.show-info: InfoLines { lines: root.sel-lines; }
                                             Rectangle { height: 6px; }
-                                            // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
-                                            if root.free-space: VerticalLayout {
-                                                spacing: 0px;
-                                                OpRow { icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
-                                                OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
-                                                OpRow { icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
-                                                OpRow { icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
-                                            }
-                                            if !root.free-space: VerticalLayout {
-                                                spacing: 0px;
-                                                OpRow { icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
-                                                OpRow { icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
-                                                OpRow { icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
-                                                OpRow { icon: @image-url("icons/merge.svg"); text: "Fusionar"; usable: false; }
-                                            }
-                                            if !root.free-space: Rectangle {
-                                                height: 36px;
-                                                HorizontalLayout {
-                                                    padding-left: 10px;
-                                                    spacing: 6px;
-                                                    alignment: start;
-                                                    Text { text: "Más"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
-                                                    GlyphSlot {
-                                                        source: @image-url("icons/chevron.svg");
-                                                        size: 14px;
-                                                        tint: Theme.accent;
-                                                        turn: root.more-open ? 180deg : 0deg;
-                                                    }
-                                                }
-                                                TouchArea { clicked => { root.more-open = !root.more-open; } }
-                                            }
-                                            if !root.free-space && root.more-open: VerticalLayout {
-                                                spacing: 0px;
-                                                OpRow { icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-format == ""; hint: root.reason-format; clicked => { root.open-op("format"); } }
-                                                OpRow { icon: @image-url("icons/tag.svg"); text: "Cambiar etiqueta"; usable: root.reason-label == ""; hint: root.reason-label; clicked => { root.open-op("label"); } }
-                                                OpRow { icon: @image-url("icons/letter.svg"); text: "Cambiar letra de unidad"; usable: root.reason-letter == ""; hint: root.reason-letter; clicked => { root.open-op("letter"); } }
+                                            PartOps {
+                                                free-space: root.free-space;
+                                                reason-format: root.reason-format;
+                                                reason-label: root.reason-label;
+                                                reason-letter: root.reason-letter;
+                                                reason-split: root.reason-split;
+                                                reason-delete: root.reason-delete;
+                                                more-open <=> root.more-open;
+                                                plan-open(kind) => { root.plan-open(kind); }
+                                                open-op(kind) => { root.open-op(kind); }
                                             }
                                             Rectangle {
                                                 height: 30px;
@@ -782,5 +780,19 @@ export component MainWindow inherits Window {
                 wrap: word-wrap;
             }
         }
+    }
+
+    // Right-click menu of a disk or partition (the card or list row that was clicked is selected first).
+    menu := ContextMenu {
+        disk: root.has-disk-selection;
+        free-space: root.free-space;
+        reason-format: root.reason-format;
+        reason-label: root.reason-label;
+        reason-letter: root.reason-letter;
+        reason-split: root.reason-split;
+        reason-delete: root.reason-delete;
+        reason-delete-all: root.reason-delete-all;
+        plan-open(kind) => { root.plan-open(kind); }
+        open-op(kind) => { root.open-op(kind); }
     }
 }

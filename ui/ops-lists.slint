@@ -1,0 +1,160 @@
+import { Theme } from "theme.slint";
+import { GlyphSlot, OpRow } from "components.slint";
+
+// The operations of a disk and of a partition. The right panel shows all of them (blocked ones
+// dimmed, with their reason); the context menu uses the same lists with `menu: true`, which
+// leaves out whatever is blocked.
+
+export component DiskOps inherits VerticalLayout {
+    in property <bool> menu: false;
+    in property <string> reason-split;
+    in property <string> reason-delete-all;
+    callback plan-open(string);
+    callback open-op(string);
+    spacing: 0px;
+
+    OpRow { menu: root.menu; icon: @image-url("icons/clone.svg"); text: "Clonar"; usable: false; }
+    OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Particionar el disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+    OpRow { menu: root.menu; icon: @image-url("icons/resize.svg"); text: "Ajustar la distribución del disco"; usable: false; }
+    OpRow { menu: root.menu; icon: @image-url("icons/trash.svg"); text: "Borrar todo"; usable: root.reason-delete-all == ""; hint: root.reason-delete-all; clicked => { root.open-op("delete-all"); } }
+    OpRow { menu: root.menu; icon: @image-url("icons/erase.svg"); text: "Limpiar disco"; usable: false; }
+}
+
+export component PartOps inherits VerticalLayout {
+    in property <bool> menu: false;
+    // Unallocated space: it is split or a partition is created (formatting is creating it with a format).
+    in property <bool> free-space;
+    in property <string> reason-format;
+    in property <string> reason-label;
+    in property <string> reason-letter;
+    in property <string> reason-split;
+    in property <string> reason-delete;
+    // Folds the less common operations under "Más" (always open in the menu).
+    in-out property <bool> more-open: true;
+    callback plan-open(string);
+    callback open-op(string);
+    spacing: 0px;
+
+    if root.free-space: VerticalLayout {
+        spacing: 0px;
+        OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }
+    }
+    if !root.free-space: VerticalLayout {
+        spacing: 0px;
+        OpRow { menu: root.menu; icon: @image-url("icons/clone.svg"); text: "Clonar/Migrar"; usable: false; }
+        OpRow { menu: root.menu; icon: @image-url("icons/resize.svg"); text: "Redimensionar o Mover"; usable: false; }
+        OpRow { menu: root.menu; icon: @image-url("icons/trash.svg"); text: "Eliminar partición"; usable: root.reason-delete == ""; hint: root.reason-delete; clicked => { root.open-op("delete"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/merge.svg"); text: "Fusionar"; usable: false; }
+    }
+    if !root.free-space && !root.menu: Rectangle {
+        height: 36px;
+        HorizontalLayout {
+            padding-left: 10px;
+            spacing: 6px;
+            alignment: start;
+            Text { text: "Más"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
+            GlyphSlot {
+                source: @image-url("icons/chevron.svg");
+                size: 14px;
+                tint: Theme.accent;
+                turn: root.more-open ? 180deg : 0deg;
+            }
+        }
+        TouchArea { clicked => { root.more-open = !root.more-open; } }
+    }
+    if !root.free-space && (root.menu || root.more-open): VerticalLayout {
+        spacing: 0px;
+        OpRow { menu: root.menu; icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-format == ""; hint: root.reason-format; clicked => { root.open-op("format"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/tag.svg"); text: "Cambiar etiqueta"; usable: root.reason-label == ""; hint: root.reason-label; clicked => { root.open-op("label"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/letter.svg"); text: "Cambiar letra de unidad"; usable: root.reason-letter == ""; hint: root.reason-letter; clicked => { root.open-op("letter"); } }
+    }
+}
+
+// Context menu of a disk or a partition: the same operations as the right panel, only the usable ones.
+// Declared at the top of the window; `open` places it next to the pointer (window coordinates).
+export component ContextMenu inherits Rectangle {
+    // True for a disk, false for a partition.
+    in property <bool> disk;
+    in property <bool> free-space;
+    in property <string> reason-format;
+    in property <string> reason-label;
+    in property <string> reason-letter;
+    in property <string> reason-split;
+    in property <string> reason-delete;
+    in property <string> reason-delete-all;
+    callback plan-open(string);
+    callback open-op(string);
+
+    private property <length> menu-width: 250px;
+    private property <length> pop-x: 0px;
+    private property <length> pop-y: 0px;
+    // One 34 px row per usable operation (keep in step with the lists above), or the single "none" row.
+    private property <int> count: root.disk
+        ? (root.reason-split == "" ? 1 : 0) + (root.reason-delete-all == "" ? 1 : 0)
+        : root.free-space
+            ? (root.reason-split == "" ? 3 : 0)
+            : (root.reason-delete == "" ? 1 : 0) + (root.reason-format == "" ? 1 : 0) + (root.reason-label == "" ? 1 : 0) + (root.reason-letter == "" ? 1 : 0);
+    private property <length> menu-height: max(root.count, 1) * 34px + 12px;
+
+    // Zero-sized and at the window origin, so the popup's x and y are window coordinates.
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+
+    public function open(x: length, y: length, window-width: length, window-height: length) {
+        root.pop-x = min(x, window-width - root.menu-width - 8px);
+        root.pop-y = min(y, window-height - root.menu-height - 8px);
+        pop.show();
+    }
+
+    pop := PopupWindow {
+        x: root.pop-x;
+        y: root.pop-y;
+        width: root.menu-width;
+        height: root.menu-height;
+        Rectangle {
+            background: Theme.menu;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            VerticalLayout {
+                padding: 6px;
+                alignment: start;
+                if root.count == 0: Rectangle {
+                    height: 34px;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text: "Sin operaciones disponibles";
+                        font-size: 13px;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.disk: DiskOps {
+                    menu: true;
+                    reason-split: root.reason-split;
+                    reason-delete-all: root.reason-delete-all;
+                    plan-open(kind) => { root.plan-open(kind); }
+                    open-op(kind) => { root.open-op(kind); }
+                }
+                if !root.disk: PartOps {
+                    menu: true;
+                    free-space: root.free-space;
+                    reason-format: root.reason-format;
+                    reason-label: root.reason-label;
+                    reason-letter: root.reason-letter;
+                    reason-split: root.reason-split;
+                    reason-delete: root.reason-delete;
+                    plan-open(kind) => { root.plan-open(kind); }
+                    open-op(kind) => { root.open-op(kind); }
+                }
+            }
+        }
+    }
+}

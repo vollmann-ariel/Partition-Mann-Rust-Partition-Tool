@@ -11,6 +11,8 @@ export component PartCell inherits Rectangle {
     // Narrower cells, for strips with many partitions (new-partitions dialog).
     in property <bool> compact: false;
     callback clicked();
+    // Right click, with the pointer position in window coordinates.
+    callback context(length, length);
     horizontal-stretch: root.part.weight * 100;
     preferred-width: 0px;
     min-width: root.compact ? (root.part.tone == 2 ? 36px : 60px) : 78px;
@@ -78,6 +80,11 @@ export component PartCell inherits Rectangle {
     ta := TouchArea {
         enabled: root.interactive;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -88,6 +95,9 @@ export component DiskCard inherits Rectangle {
     in property <bool> disk-selected: false;
     callback pick(int);
     callback pick-disk();
+    // Right click on the card (the whole disk) or on one of its partitions: id, then pointer position.
+    callback context-disk(length, length);
+    callback context-part(int, length, length);
     // Hovering the name or the empty parts of the card lights up the whole card.
     background: (card-area.has-hover || head.has-hover) && !root.disk-selected ? Theme.btn-hover : Theme.card;
     border-width: root.disk-selected ? 2px : 1px;
@@ -96,7 +106,14 @@ export component DiskCard inherits Rectangle {
 
     // Declared first, so it sits under the header and the partitions: any click on the card that
     // they do not take (the gaps and margins) chooses the whole disk.
-    card-area := TouchArea { clicked => { root.pick-disk(); } }
+    card-area := TouchArea {
+        clicked => { root.pick-disk(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.context-disk(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
 
     VerticalLayout {
         padding-top: 14px;
@@ -126,7 +143,14 @@ export component DiskCard inherits Rectangle {
                     overflow: elide;
                 }
             }
-            head := TouchArea { clicked => { root.pick-disk(); } }
+            head := TouchArea {
+                clicked => { root.pick-disk(); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                        root.context-disk(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
         }
         HorizontalLayout {
             padding-left: 22px;
@@ -135,6 +159,7 @@ export component DiskCard inherits Rectangle {
                 part: p;
                 selected: root.selected == p.id;
                 clicked => { root.pick(p.id); }
+                context(x, y) => { root.context-part(p.id, x, y); }
             }
         }
     }

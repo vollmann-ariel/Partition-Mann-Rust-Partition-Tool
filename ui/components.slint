@@ -116,9 +116,12 @@ export component OpRow inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     in property <bool> usable: true;
+    // In the context menu a blocked operation is left out instead of dimmed.
+    in property <bool> menu: false;
     callback clicked();
     // Explicit height: with a reason (up to 2 lines) the row grows; Slint does not measure wrapped text well in nested layouts.
-    height: !root.usable && root.hint != "" ? 62px : 34px;
+    height: root.menu && !root.usable ? 0px : (!root.usable && root.hint != "" ? 62px : 34px);
+    visible: !(root.menu && !root.usable);
     border-radius: 6px;
     background: root.usable && ta.has-hover ? Theme.btn-hover : transparent;
 

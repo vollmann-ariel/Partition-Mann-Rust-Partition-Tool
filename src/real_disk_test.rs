@@ -578,7 +578,7 @@ fn real_disk_create_format_and_cleanup() {
     // ---- Phase 4: the empty disk, now MBR, goes back to GPT on creating. Windows then adds a
     // 16 MiB reserved partition, so the plan has to start after it.
     println!("\n== Phase 4: create on an empty MBR disk, switching its table to GPT ==");
-    let area = plan::find_area(&disk7, None).expect("no free gap");
+    let area = plan::find_area_for(&disk7, None, Style::Gpt).expect("no free gap");
     assert_eq!(area.offset, plan::GPT_RESERVED, "an empty disk that is not GPT leaves the first 16 MiB free");
     let layout: &Layout = &[(0, GIB, "NTFS", "PMT-GPT1", 0, Some(ops::free_letters(&scan7)[0]))];
     let spec = plan_with(&area, &scan7, Style::Gpt, layout).to_spec(&area, &disk7).expect("GPT plan");

@@ -48,7 +48,8 @@ re-lettered, a disk added or removed). It never refreshes on its own, so a plan 
   emptied, so what is left has to be queued again.
 - The partition style (MBR / GPT) can only be changed on a disk with no partitions. When an empty disk
   is converted to GPT, Windows adds a 16 MB reserved partition at the start, so the planner keeps the
-  first 16 MiB free on empty disks that are not GPT yet.
+  first 16 MiB free on an empty disk that is not GPT yet only when the new table is going to be GPT (an
+  empty MBR disk that stays MBR gets the whole space).
 - The path that initializes a brand-new, uninitialized disk has not been exercised on real hardware:
   the machine used for development re-initializes a cleared disk by itself within seconds.
 - Needs Windows 10 or 11 (Windows PowerShell 5.1 and the Storage module).

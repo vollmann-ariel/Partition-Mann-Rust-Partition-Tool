@@ -336,6 +336,13 @@ impl Plan {
         }
     }
 
+    /// The area got a different size (another table style leaves a different amount free at the start):
+    /// the partitions are divided again, keeping their format, label, letter...
+    pub fn set_total(&mut self, total: u64) {
+        self.total = floor_mib(total);
+        self.set_count(self.parts.len());
+    }
+
     /// Changes the table style. GPT has no logical partitions.
     pub fn set_style(&mut self, style: Style) {
         self.style = style;
@@ -454,16 +461,16 @@ pub struct Area {
 
 /// Usable part of an unallocated gap, as (start, size): aligned inward to 1 MiB and,
 /// if the gap reaches the end of the disk, the last MiB is left free (copy of the
-/// GPT table). On an empty disk that is not GPT yet, the first 16 MiB are also left free,
-/// because Windows reserves them if GPT is chosen later. `None` if it is not a gap or what is
-/// left is too small.
-pub fn usable(disk: &Disk, it: &Item) -> Option<(u64, u64)> {
+/// GPT table). On an empty disk that is not GPT yet, if the table is going to be GPT the first 16 MiB are
+/// also left free, because Windows reserves them when it converts. `None` if it is not a gap or what is
+/// left is too small. style is the table style the disk has after the operation.
+pub fn usable_for(disk: &Disk, it: &Item, style: Style) -> Option<(u64, u64)> {
     if it.kind != Kind::Unallocated {
         return None;
     }
     let mut start = ceil_mib(it.offset);
     let empty = disk.items.iter().all(|i| i.kind == Kind::Unallocated);
-    if empty && !disk.style.eq_ignore_ascii_case("GPT") {
+    if empty && style == Style::Gpt && !disk.style.eq_ignore_ascii_case("GPT") {
         start = start.max(GPT_RESERVED);
     }
     let mut end = it.offset + it.size;
@@ -490,13 +497,19 @@ pub fn primaries(disk: &Disk) -> usize {
         + usize::from(disk.extended.is_some() || disk.items.iter().any(|i| i.kind == Kind::Logical))
 }
 
-/// Picks which gap to divide: the requested one (by its position) or, failing that, the largest.
+/// Picks which gap to divide: the requested one (by its position) or, failing that, the largest. It is
+/// worked out for the style the disk ends up with (see `find_area_for`).
 pub fn find_area(disk: &Disk, prefer: Option<u64>) -> Result<Area, String> {
+    find_area_for(disk, prefer, Style::of_disk(&disk.style))
+}
+
+/// Same, for a given table style: on an empty disk that is not GPT yet only GPT needs the first 16 MiB free.
+pub fn find_area_for(disk: &Disk, prefer: Option<u64>, style: Style) -> Result<Area, String> {
     if disk.offline || disk.read_only {
         return Err("El disco está sin conexión o es de solo lectura.".into());
     }
     let blocks: Vec<(&Item, u64, u64)> =
-        disk.items.iter().filter_map(|it| usable(disk, it).map(|(s, z)| (it, s, z))).collect();
+        disk.items.iter().filter_map(|it| usable_for(disk, it, style).map(|(s, z)| (it, s, z))).collect();
     let chosen = prefer
         .and_then(|off| blocks.iter().find(|(it, _, _)| it.offset == off))
         .or_else(|| blocks.iter().max_by_key(|(_, _, size)| *size))
@@ -508,7 +521,7 @@ pub fn find_area(disk: &Disk, prefer: Option<u64>) -> Result<Area, String> {
         size,
         raw_offset: it.offset,
         raw_size: it.size,
-        style: Style::of_disk(&disk.style),
+        style,
         empty_disk: !disk.items.iter().any(|i| i.kind != Kind::Unallocated),
         existing_primaries: primaries(disk),
     })
@@ -830,6 +843,18 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_mbr_disk_that_stays_mbr_offers_almost_all_of_it() {
+        // The 447.13 GB disk: it shows 447,13 GB, not 447,11 GB as when the first 16 MiB were set aside.
+        let size = 480_103_981_056;
+        let d = disk(size, "MBR", vec![item(Kind::Unallocated, MIB, size - MIB)]);
+        let a = find_area(&d, None).unwrap();
+        assert_eq!((a.offset, a.style), (MIB, Style::Mbr));
+        assert_eq!(crate::disks::fmt_bytes(a.size), "447,13 GB");
+        let gpt = find_area_for(&d, None, Style::Gpt).unwrap();
+        assert_eq!(crate::disks::fmt_bytes(gpt.size), "447,11 GB", "going to GPT does leave the 16 MiB out");
+    }
+
+    #[test]
     fn uninitialized_disk_defaults_to_gpt() {
         let d = disk(10 * GIB, "RAW", vec![item(Kind::Unallocated, MIB, 10 * GIB - MIB)]);
         let a = find_area(&d, None).unwrap();
@@ -843,12 +868,18 @@ mod tests {
         let free = || item(Kind::Unallocated, MIB, 10 * GIB - MIB);
         // Already GPT: Windows adds nothing when creating with explicit positions, so it starts at 1 MiB.
         assert_eq!(find_area(&gap("GPT", vec![free()]), None).unwrap().offset, MIB);
-        // Uninitialized or empty MBR: if GPT is chosen later, Windows reserves 16 MiB on converting.
-        for style in ["RAW", "MBR"] {
-            let a = find_area(&gap(style, vec![free()]), None).unwrap();
-            assert_eq!(a.offset, GPT_RESERVED, "{style}");
-            assert_eq!(a.offset + a.size, floor_mib(10 * GIB - TAIL), "the end does not change");
-        }
+        // Uninitialized disk (it ends up GPT) or empty MBR going to GPT: Windows reserves 16 MiB on converting.
+        let a = find_area(&gap("RAW", vec![free()]), None).unwrap();
+        assert_eq!((a.offset, a.style), (GPT_RESERVED, Style::Gpt));
+        let a = find_area_for(&gap("MBR", vec![free()]), None, Style::Gpt).unwrap();
+        assert_eq!((a.offset, a.style), (GPT_RESERVED, Style::Gpt));
+        assert_eq!(a.offset + a.size, floor_mib(10 * GIB - TAIL), "the end does not change");
+        // Empty MBR that stays MBR (the default for it), and an uninitialized disk chosen as MBR: no conversion
+        // to GPT, so nothing to reserve.
+        let a = find_area(&gap("MBR", vec![free()]), None).unwrap();
+        assert_eq!((a.offset, a.style), (MIB, Style::Mbr));
+        let a = find_area_for(&gap("RAW", vec![free()]), None, Style::Mbr).unwrap();
+        assert_eq!(a.offset, MIB);
         // MBR with partitions: the style cannot change, so nothing needs to be left free.
         let used = gap("MBR", vec![item(Kind::Primary, MIB, GIB), item(Kind::Unallocated, GIB + MIB, 5 * GIB)]);
         assert_eq!(find_area(&used, None).unwrap().offset, GIB + MIB);

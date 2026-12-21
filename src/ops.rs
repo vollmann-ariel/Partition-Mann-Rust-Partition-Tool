@@ -369,7 +369,7 @@ fn verify_create(scan: &Scan, disk: &Disk, spec: &CreateSpec) -> Result<(), Stri
         .iter()
         .find(|i| i.kind == Kind::Unallocated && i.offset == spec.gap_offset && i.size == spec.gap_size)
         .ok_or("El espacio sin asignar elegido cambió.")?;
-    let (start, size) = plan::usable(disk, gap).ok_or("El espacio sin asignar elegido ya no es suficiente.")?;
+    let (start, size) = plan::usable_for(disk, gap, spec.style).ok_or("El espacio sin asignar elegido ya no es suficiente.")?;
     let end = spec.volumes.last().map_or(0, |v| v.offset + v.size);
     if spec.volumes.first().is_none_or(|v| v.offset < start) || end > start + size {
         return Err("Las particiones no caben en el espacio sin asignar elegido.".into());
@@ -1148,7 +1148,7 @@ mod tests {
     /// Two partitions (10 and 5 GiB) at the start of the disk's first gap.
     fn spec_for(d: &Disk) -> CreateSpec {
         let g = d.items.iter().find(|i| i.kind == Kind::Unallocated).unwrap();
-        let start = plan::usable(d, g).unwrap().0;
+        let start = plan::usable_for(d, g, Style::of_disk(&d.style)).unwrap().0;
         CreateSpec {
             disk_style: d.style.clone(),
             style: Style::of_disk(&d.style),

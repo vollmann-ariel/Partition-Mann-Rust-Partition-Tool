@@ -212,7 +212,7 @@ mod tests {
     fn create(view: &Scan, style: Style, volumes: impl FnOnce(u64) -> Vec<NewVolume>) -> QueuedOp {
         let disk = &view.disks[0];
         let gap = disk.items.iter().find(|i| i.kind == Kind::Unallocated).expect("no free gap");
-        let start = crate::plan::usable(disk, gap).expect("the gap is not usable").0;
+        let start = crate::plan::usable_for(disk, gap, style).expect("the gap is not usable").0;
         let spec = CreateSpec {
             disk_style: disk.style.clone(),
             style,
@@ -340,7 +340,7 @@ mod tests {
         // half is usable. The space after the extended partition is usable whole.
         let gaps: Vec<&Item> = disk.items.iter().filter(|i| i.kind == Kind::Unallocated).collect();
         for gap in gaps {
-            if let Some((start, size)) = crate::plan::usable(disk, gap) {
+            if let Some((start, size)) = crate::plan::usable_for(disk, gap, Style::of_disk(&disk.style)) {
                 let (from, to) = disk.extended.unwrap();
                 assert!(start + size <= from || start >= to, "{start} + {size} overlaps the extended partition");
             }

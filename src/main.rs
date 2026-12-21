@@ -386,6 +386,8 @@ fn plan_blocker(scan: &Scan, disk: &Disk, prefer: Option<u64>) -> Option<String>
 struct PlanSession {
     multi: bool,
     area: plan::Area,
+    /// The disk the area comes from, to work the area out again when the table style changes.
+    disk: Disk,
     plan: plan::Plan,
     sel: usize,
     /// Reason the last "Aceptar" (OK) failed; cleared when any field is edited.
@@ -402,7 +404,7 @@ impl PlanSession {
         let area = plan::find_area(disk, prefer)?;
         let letters = ops::free_letters(scan);
         let plan = plan::Plan::new(area.size, area.style, if multi { 2 } else { 1 }, letters, area.existing_primaries);
-        Ok(PlanSession { multi, area, plan, sel: 0, error: String::new() })
+        Ok(PlanSession { multi, disk: disk.clone(), area, plan, sel: 0, error: String::new() })
     }
 
     /// The operation that will be put in the queue on accepting. Fails if the plan is not valid or if
@@ -431,7 +433,18 @@ impl PlanSession {
             }
             "style" if self.multi && self.area.empty_disk => {
                 if let Some(style) = Style::parse(v) {
-                    self.plan.set_style(style);
+                    // The free space at the start depends on the style (GPT leaves 16 MiB for the reserved
+                    // partition Windows adds when it converts the disk): the area is worked out again for it.
+                    match plan::find_area_for(&self.disk, Some(self.area.raw_offset), style) {
+                        Ok(area) => {
+                            if (area.offset, area.size) != (self.area.offset, self.area.size) {
+                                self.plan.set_total(area.size);
+                            }
+                            self.area = area;
+                            self.plan.set_style(style);
+                        }
+                        Err(_) => {} // there would be no room with that style: the choice stays as it was
+                    }
                 }
             }
             "size" => {
@@ -1298,6 +1311,29 @@ mod tests {
         let mut s = PlanSession::new(&scan(vec![]), &used, None, true).unwrap();
         s.set_field("style", "MBR");
         assert_eq!(s.plan.style, Style::Gpt, "a disk with partitions does not change style");
+    }
+
+    #[test]
+    fn changing_the_style_of_an_empty_mbr_disk_leaves_the_reserved_space_only_for_gpt() {
+        let mut d = empty_disk();
+        d.style = "MBR".into();
+        let mut s = PlanSession::new(&scan(vec![]), &d, None, true).unwrap();
+        // It stays MBR by default: nothing is reserved, the area starts at 1 MiB.
+        assert_eq!((s.area.offset, s.plan.style), (MIB, Style::Mbr));
+        let whole = s.plan.total;
+        s.set_field("label", "Datos");
+        // Going to GPT reserves the first 16 MiB: the area starts later and is smaller by what is left out.
+        s.set_field("style", "GPT");
+        assert_eq!((s.area.offset, s.plan.style), (plan::GPT_RESERVED, Style::Gpt));
+        assert_eq!(s.plan.total, whole - (plan::GPT_RESERVED - MIB));
+        assert_eq!(s.plan.parts.iter().map(|p| p.size).sum::<u64>(), s.plan.total, "the partitions cover the new area");
+        assert_eq!(s.plan.parts[0].label, "Datos", "what was typed is kept");
+        let spec = s.plan.to_spec(&s.area, &d).unwrap();
+        assert_eq!(spec.volumes[0].offset, plan::GPT_RESERVED);
+        // And back to MBR: the whole area again.
+        s.set_field("style", "MBR");
+        assert_eq!((s.area.offset, s.plan.total), (MIB, whole));
+        assert_eq!(s.plan.to_spec(&s.area, &d).unwrap().volumes[0].offset, MIB);
     }
 
     #[test]

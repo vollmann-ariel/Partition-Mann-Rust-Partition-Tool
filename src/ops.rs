@@ -471,8 +471,9 @@ if ($letter -ne [string]$env:PM_LETTER -or [uint64]$p.Size -ne [uint64]$env:PM_S
 /// refuses, on its own account, the disk that holds Windows and any system, boot or extended partition, and
 /// removes it by number only after that exact partition was found by position, size and letter.
 /// A logical partition lives inside the extended one. When it is the last one left there, the (now empty)
-/// extended partition is removed in the same step, so the space becomes free for real. Windows may do that by
-/// itself; the script only removes what is still there, and only an extended partition with nothing inside.
+/// extended partition is removed in the same step, so the space becomes free for real (Windows does not do it by
+/// itself: checked on a real disk, where it stayed behind). Windows reports a logical partition by its file
+/// system, not as "Logical", so the script tells it by lying inside the extended partition, as the scan does.
 const DELETE_SCRIPT: &str = "\
 if ($d.IsSystem -or $d.IsBoot) {
     throw 'El disco contiene Windows o es de arranque.'
@@ -484,19 +485,20 @@ $type = [string]$p.Type
 if ($type -like '*Extended*') {
     throw 'Las particiones extendidas no se eliminan por separado.'
 }
-$numbers = @([int]$p.PartitionNumber)
-if ($type -eq 'Logical') {
-    $others = @(Get-Partition -DiskNumber $d.Number | Where-Object { [int]$_.PartitionNumber -ne [int]$p.PartitionNumber })
-    $ext = @($others | Where-Object { ([string]$_.Type) -like '*Extended*' })
-    if ($ext.Count -eq 1) {
-        $from = [uint64]$ext[0].Offset
-        $to = $from + [uint64]$ext[0].Size
-        $inside = @($others | Where-Object { [int]$_.PartitionNumber -ne [int]$ext[0].PartitionNumber -and [uint64]$_.Offset -ge $from -and [uint64]$_.Offset -lt $to })
-        if ($inside.Count -eq 0) { $numbers += [int]$ext[0].PartitionNumber }
+$targets = @($p)
+$all = @(Get-Partition -DiskNumber $d.Number)
+$ext = @($all | Where-Object { ([string]$_.Type) -like '*Extended*' })
+if ($ext.Count -eq 1) {
+    $from = [uint64]$ext[0].Offset
+    $to = $from + [uint64]$ext[0].Size
+    # Windows reports a logical partition by its file system (IFS...), not as 'Logical': it is one if it lies inside the extended partition.
+    if ([uint64]$p.Offset -ge $from -and [uint64]$p.Offset -lt $to) {
+        $inside = @($all | Where-Object { ([string]$_.Type) -notlike '*Extended*' -and [uint64]$_.Offset -ne [uint64]$p.Offset -and [uint64]$_.Offset -ge $from -and [uint64]$_.Offset -lt $to })
+        if ($inside.Count -eq 0) { $targets += $ext[0] }
     }
 }
-foreach ($n in $numbers) {
-    Remove-Partition -DiskNumber $d.Number -PartitionNumber $n -Confirm:$false
+foreach ($t in $targets) {
+    $t | Remove-Partition -Confirm:$false
 }
 ";
 
@@ -1076,12 +1078,14 @@ mod tests {
     fn delete_script_removes_the_extended_partition_only_when_it_is_left_empty() {
         let script = DELETE_SCRIPT;
         let at = |text: &str| script.find(text).unwrap_or_else(|| panic!("the script lacks {text}"));
-        assert!(script.contains("-eq 'Logical'"), "only a logical partition can bring the extended one with it");
+        // Only a partition that lies inside the extended one can bring it along (Windows does not call it 'Logical').
+        assert!(!script.contains("-eq 'Logical'"));
+        assert!(at("$p.Offset -ge $from") < at("$targets += $ext[0]"));
         assert!(script.contains("$ext.Count -eq 1") && script.contains("$inside.Count -eq 0"));
-        assert!(at("$inside.Count -eq 0") < at("$numbers +="), "the extended one is added after checking it is empty");
-        assert!(at("$numbers +=") < at("Remove-Partition"), "everything to remove is decided before removing");
+        assert!(at("$inside.Count -eq 0") < at("$targets += $ext[0]"), "the extended one is added after checking it is empty");
+        assert!(at("$targets += $ext[0]") < at("Remove-Partition"), "everything to remove is decided before removing");
         // It never removes an extended partition on its own account.
-        assert!(at("throw 'Las particiones extendidas") < at("$numbers = "));
+        assert!(at("throw 'Las particiones extendidas") < at("$targets = "));
     }
 
     /// Runs the real script with a disk number that does not exist: it must fail on the first line, with

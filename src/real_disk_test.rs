@@ -11,6 +11,11 @@
 //! * `real_disk_delete_named_partition` deletes ONE partition the user asked to get rid of, found by its
 //!   start (`PM_REAL_PART_OFFSET`) and drive letter (`PM_REAL_PART_LETTER`), and only if it is the only
 //!   partition on the disk. It goes through `apply::run_queue`, like the "Aplicar" button.
+//! * `real_disk_delete_logical_partitions` needs an EMPTY disk: it switches it to MBR and, with `diskpart`
+//!   (the only place that uses it, to create and format), builds a primary partition and an extended one with
+//!   three logical partitions. It then deletes them through `apply::run_queue`, like the "Aplicar" button
+//!   (one in the middle, then the last two, which takes the extended partition with them), compares each
+//!   step with the preview, deletes the primary one and gives the disk back empty with its original style.
 //! * `real_disk_create_format_and_cleanup` needs an EMPTY disk: it creates and formats test partitions,
 //!   runs the format, change-label and change-letter operations on them, and switches the table style
 //!   (MBR and back to GPT, which makes Windows add a 16 MiB reserved partition that is removed afterwards).
@@ -598,4 +603,266 @@ fn real_disk_create_format_and_cleanup() {
     assert_eq!(disk9.style, original_style, "the disk did not go back to its original style");
     assert_eq!(snapshot(&scan9, number), others, "other disks changed");
     println!("\nAll correct: disk {number} is left empty with style {original_style}, as it was.");
+}
+
+// ---------------------------------------------------------------- logical partitions
+
+/// Removes every partition of the disk on exit, the extended one last (highest offsets first, and the logical
+/// partitions lie inside it). Only used by the test that builds an MBR layout, which starts from a disk
+/// checked to be EMPTY, so everything found there is the test's own. It checks name and serial first.
+struct WipeTestDisk {
+    disk: u32,
+    name: String,
+    serial: String,
+}
+
+impl WipeTestDisk {
+    fn run(&self) -> Result<(), String> {
+        disks::run_powershell(
+            "$d = Get-Disk -Number ([int]$env:PM_DISK)\n\
+             if ($d.FriendlyName -ne $env:PM_NAME -or ([string]$d.SerialNumber).Trim() -ne $env:PM_SERIAL) { throw 'This is not the test disk.' }\n\
+             if ($d.IsSystem -or $d.IsBoot) { throw 'This is a Windows disk.' }\n\
+             $all = @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Sort-Object { [uint64]$_.Offset } -Descending)\n\
+             foreach ($p in $all) {\n\
+                 try { Remove-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -Confirm:$false } catch { }\n\
+             }\n\
+             if (@(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue).Count -ne 0) { throw 'Partitions are left on the disk.' }",
+            &[("PM_DISK", self.disk.to_string()), ("PM_NAME", self.name.clone()), ("PM_SERIAL", self.serial.clone())],
+        )
+        .map(|_| ())
+    }
+}
+
+impl Drop for WipeTestDisk {
+    fn drop(&mut self) {
+        if let Err(e) = self.run() {
+            eprintln!("CLEAN-UP FAILED! Delete the partitions of test disk {} by hand: {e}", self.disk);
+        }
+    }
+}
+
+/// Builds on the EMPTY test disk, switched to MBR: a primary partition and, after it, an extended one with three
+/// logical partitions (the application cannot create logical partitions, and Windows' Storage cmdlets cannot
+/// either, so this is the one place that uses `diskpart`, only to create and format). It checks the disk again
+/// first: name, serial number, not a Windows disk, online and without any partition.
+fn build_mbr_layout(number: u32, name: &str, serial: &str) -> Result<String, String> {
+    disks::run_powershell(
+        r#"$d = Get-Disk -Number ([int]$env:PM_DISK)
+if ($d.FriendlyName -ne $env:PM_NAME -or ([string]$d.SerialNumber).Trim() -ne $env:PM_SERIAL) { throw 'This is not the test disk.' }
+if ($d.IsSystem -or $d.IsBoot -or $d.IsOffline -or $d.IsReadOnly) { throw 'The disk is not suitable.' }
+if (@(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue).Count -ne 0) { throw 'The disk is not empty.' }
+if ($d.PartitionStyle.ToString() -ne 'MBR') { Set-Disk -Number $d.Number -PartitionStyle MBR }
+$f = Join-Path ([IO.Path]::GetTempPath()) 'pm-real-test-logical.txt'
+@(
+    "select disk $($d.Number)",
+    'create partition primary size=1024',
+    'format fs=ntfs quick label=PMT-PRIM',
+    'create partition extended size=3072',
+    'create partition logical size=1024',
+    'format fs=ntfs quick label=PMT-L1',
+    'create partition logical size=1024',
+    'format fs=ntfs quick label=PMT-L2',
+    'create partition logical size=512',
+    'format fs=ntfs quick label=PMT-L3',
+    'exit'
+) | Set-Content -Path $f -Encoding ASCII
+try { & diskpart.exe /s $f | Out-String } finally { Remove-Item $f -ErrorAction SilentlyContinue }"#,
+        &[("PM_DISK", number.to_string()), ("PM_NAME", name.to_string()), ("PM_SERIAL", serial.to_string())],
+    )
+}
+
+#[test]
+#[ignore = "writes to a real disk: see the documentation of this module"]
+fn real_disk_delete_logical_partitions() {
+    let number: u32 = var("PM_REAL_DISK").parse().expect("PM_REAL_DISK must be a number");
+    let (name, serial) = (var("PM_REAL_DISK_NAME"), var("PM_REAL_DISK_SERIAL"));
+
+    // ---- Starting conditions: it aborts before touching anything if something does not add up.
+    let (scan0, disk0) = fresh(number);
+    assert!(scan0.elevated, "administrator rights are required");
+    assert_eq!((disk0.name.as_str(), disk0.serial.as_str()), (name.as_str(), serial.as_str()), "not the expected disk");
+    assert!(!disk0.is_system && !disk0.offline && !disk0.read_only, "the disk is not suitable");
+    assert!(disk0.items.iter().all(|i| i.kind == Kind::Unallocated), "the disk must be empty");
+    let original_style = disk0.style.clone();
+    let others = snapshot(&scan0, number);
+    println!("Disk {number}: {} ({}), {} bytes, style {original_style}, empty", disk0.name, disk0.bus, disk0.size);
+    assert_guards_hold(&scan0);
+
+    // Declared in this order so that on exit the partitions go first and the style is restored last.
+    let restore = RestoreStyle { disk: number, serial: serial.clone(), style: original_style.clone() };
+    let wipe = WipeTestDisk { disk: number, name: name.clone(), serial: serial.clone() };
+
+    // ---- Setup: a primary partition and an extended one holding three logical partitions.
+    println!("\n== Setup: MBR with one primary and three logical partitions ==");
+    let output = build_mbr_layout(number, &name, &serial).expect("could not build the test layout");
+    println!("{output}");
+    std::thread::sleep(std::time::Duration::from_secs(3)); // let Windows mount the new volumes
+    let (scan1, disk1) = fresh(number);
+    show(&disk1);
+    assert_eq!(disk1.style, "MBR");
+    let offsets = |disk: &Disk, kind: Kind| -> Vec<u64> { disk.items.iter().filter(|i| i.kind == kind).map(|i| i.offset).collect() };
+    let logicals = offsets(&disk1, Kind::Logical);
+    let primaries = offsets(&disk1, Kind::Primary);
+    assert_eq!((primaries.len(), logicals.len()), (1, 3), "the layout is not the one that was built");
+    assert!(disk1.extended.is_some(), "the scan does not see the extended partition");
+    assert_eq!(snapshot(&scan1, number), others, "other disks changed");
+    let (primary, l1, l2, l3) = (primaries[0], logicals[0], logicals[1], logicals[2]);
+    for &o in &logicals {
+        ops::check_delete(&scan1, &disk1, item_at(&disk1, o)).expect("the application would not delete a logical partition");
+    }
+
+    // ---- Phase 1: the logical partition in the middle goes; the extended one has to stay.
+    println!("\n== Phase 1: delete the middle logical partition ==");
+    let queue1 = [on_preview(&project_all(&scan1, &[]), number, l2, OpKind::Delete)];
+    assert_inside(&queue1, number, l1, l3 + item_at(&disk1, l3).size);
+    let predicted1 = project_all(&scan1, &queue1);
+    assert_eq!(disk_of(&predicted1.scan, number).extended, disk1.extended, "the preview must keep the extended partition");
+    let (scan2, disk2) = apply_queue(&queue1, number);
+    show(&disk2);
+    assert_same_shape("after deleting the middle one", disk_of(&predicted1.scan, number), &disk2);
+    assert_eq!(disk2.extended, disk1.extended, "the extended partition must stay while it holds logical partitions");
+    for o in [primary, l1, l3] {
+        let (was, now) = (item_at(&disk1, o), item_at(&disk2, o));
+        assert_eq!((was.size, was.letter, &was.label, &was.fs), (now.size, now.letter, &now.label, &now.fs), "a partition that stayed changed");
+    }
+    assert_eq!(snapshot(&scan2, number), others, "other disks changed");
+
+    // ---- Phase 2: the other two together, stacked on the preview. The last one takes the extended partition with it.
+    println!("\n== Phase 2: delete the last two logical partitions ==");
+    let mut queue2: Vec<QueuedOp> = Vec::new();
+    for o in [l1, l3] {
+        let pv = project_all(&scan2, &queue2);
+        queue2.push(on_preview(&pv, number, o, OpKind::Delete));
+    }
+    let predicted2 = project_all(&scan2, &queue2);
+    assert_eq!(disk_of(&predicted2.scan, number).extended, None, "the preview must drop the extended partition");
+    let (scan3, disk3) = apply_queue(&queue2, number);
+    show(&disk3);
+    assert_same_shape("after deleting the last logical partition", disk_of(&predicted2.scan, number), &disk3);
+    assert_eq!(disk3.extended, None, "the extended partition is still there after its last logical partition went");
+    assert!(offsets(&disk3, Kind::Logical).is_empty(), "a logical partition is left");
+    assert_eq!(offsets(&disk3, Kind::Primary), [primary], "the primary partition must be the only one left");
+    println!(
+        "   what Windows reports now:\n{}",
+        disks::run_powershell(
+            "Get-Partition -DiskNumber ([int]$env:PM_DISK) | Format-Table PartitionNumber,Type,Offset,Size -AutoSize | Out-String",
+            &[("PM_DISK", number.to_string())]
+        )
+        .expect("could not list the partitions")
+    );
+    assert_eq!(snapshot(&scan3, number), others, "other disks changed");
+
+    // ---- Phase 3: the primary partition goes, and the disk is empty again.
+    println!("\n== Phase 3: delete the primary partition ==");
+    let queue3 = [on_preview(&project_all(&scan3, &[]), number, primary, OpKind::Delete)];
+    let (scan4, disk4) = apply_queue(&queue3, number);
+    assert!(disk4.items.iter().all(|i| i.kind == Kind::Unallocated), "a partition is left on the disk");
+    assert_eq!(snapshot(&scan4, number), others, "other disks changed");
+
+    // ---- Back to the original style, and a last look at all the disks.
+    println!("\n== Clean-up ==");
+    wipe.run().expect("the disk is not empty");
+    restore.run().expect("could not return the disk to its original style");
+    let (scan5, disk5) = fresh(number);
+    show(&disk5);
+    assert!(disk5.items.iter().all(|i| i.kind == Kind::Unallocated), "partitions were left over");
+    assert_eq!(disk5.style, original_style, "the disk did not go back to its original style");
+    assert_eq!(snapshot(&scan5, number), others, "other disks changed");
+    assert_eq!(scan5.used_letters, scan0.used_letters, "a drive letter was left in use");
+    println!("\nAll correct: disk {number} is left empty with style {original_style}, as it was.");
+}
+
+// ---------------------------------------------------------------- delete the named logical partitions
+
+/// Deletes the logical partitions the user named, found by start and drive letter, on an MBR disk that may hold
+/// other partitions (they are never touched). `PM_REAL_LOGICALS` lists ALL the logical partitions of the disk as
+/// `offset:letter` pairs, in disk order, so that deleting them takes the extended partition too. It deletes all
+/// but the last one first (the extended partition has to stay) and the last one on its own (it has to go with it),
+/// both through `apply::run_queue`, like the "Aplicar" button, and compares each step with the preview.
+#[test]
+#[ignore = "writes to a real disk: see the documentation of this module"]
+fn real_disk_delete_named_logical_partitions() {
+    let number: u32 = var("PM_REAL_DISK").parse().expect("PM_REAL_DISK must be a number");
+    let (name, serial) = (var("PM_REAL_DISK_NAME"), var("PM_REAL_DISK_SERIAL"));
+    let named: Vec<(u64, char)> = var("PM_REAL_LOGICALS")
+        .split(',')
+        .map(|pair| {
+            let (offset, letter) = pair.split_once(':').expect("PM_REAL_LOGICALS is a list of offset:letter");
+            (offset.trim().parse().expect("the offset is a number"), letter.trim().chars().next().expect("empty letter"))
+        })
+        .collect();
+    assert!(named.len() >= 2, "name at least two logical partitions, to see the extended partition stay and then go");
+
+    // ---- Starting conditions: it aborts before touching anything if something does not add up.
+    let (scan0, disk0) = fresh(number);
+    assert!(scan0.elevated, "administrator rights are required");
+    assert_eq!((disk0.name.as_str(), disk0.serial.as_str()), (name.as_str(), serial.as_str()), "not the expected disk");
+    assert!(!disk0.is_system && !disk0.offline && !disk0.read_only, "the disk is not suitable");
+    assert_eq!(disk0.style, "MBR", "this test needs an MBR disk");
+    assert!(disk0.extended.is_some(), "the disk has no extended partition");
+    assert_guards_hold(&scan0);
+    let on_disk: Vec<u64> = disk0.items.iter().filter(|i| i.kind == Kind::Logical).map(|i| i.offset).collect();
+    assert_eq!(on_disk, named.iter().map(|n| n.0).collect::<Vec<_>>(), "the named partitions are not exactly the logical ones of the disk");
+    for &(offset, letter) in &named {
+        let it = item_at(&disk0, offset);
+        assert_eq!((it.kind, it.letter), (Kind::Logical, Some(letter)), "the partition at {offset} is not the expected logical one");
+        ops::check_delete(&scan0, &disk0, it).expect("the application would not delete this partition");
+    }
+    let kept: Vec<Item> = disk0.items.iter().filter(|i| i.number.is_some() && i.kind != Kind::Logical).cloned().collect();
+    let others = snapshot(&scan0, number);
+    println!("Disk {number}: {} ({}), {} bytes, MBR, {} partition(s) stay untouched", disk0.name, disk0.bus, disk0.size, kept.len());
+    show(&disk0);
+    let (last, first_ones) = named.split_last().expect("not empty");
+    let allowed: Vec<u64> = named.iter().map(|n| n.0).collect();
+    let only_named = |queue: &[QueuedOp]| {
+        for op in queue {
+            assert!(op.disk == number && allowed.contains(&op.target.offset), "«{}» is not one of the named partitions", op.describe());
+        }
+    };
+
+    // ---- Phase 1: all but the last one. The extended partition has to stay.
+    println!("\n== Phase 1: delete {} logical partition(s); the extended one must stay ==", first_ones.len());
+    let mut queue1: Vec<QueuedOp> = Vec::new();
+    for &(offset, _) in first_ones {
+        let pv = project_all(&scan0, &queue1);
+        queue1.push(on_preview(&pv, number, offset, OpKind::Delete));
+    }
+    only_named(&queue1);
+    let predicted1 = project_all(&scan0, &queue1);
+    assert_eq!(disk_of(&predicted1.scan, number).extended, disk0.extended, "the preview must keep the extended partition");
+    let (scan1, disk1) = apply_queue(&queue1, number);
+    show(&disk1);
+    assert_same_shape("after the first deletions", disk_of(&predicted1.scan, number), &disk1);
+    assert_eq!(disk1.extended, disk0.extended, "the extended partition must stay while a logical partition is left");
+    assert_kept(&kept, &disk1);
+    assert_eq!(item_at(&disk1, last.0).letter, Some(last.1), "the last logical partition changed");
+    assert_eq!(snapshot(&scan1, number), others, "other disks changed");
+    for &(_, letter) in first_ones {
+        assert!(!scan1.used_letters.contains(&letter), "the letter {letter}: was not freed");
+    }
+
+    // ---- Phase 2: the last one, which takes the extended partition with it.
+    println!("\n== Phase 2: delete the last logical partition ({}:); the extended one must go with it ==", last.1);
+    let queue2 = [on_preview(&project_all(&scan1, &[]), number, last.0, OpKind::Delete)];
+    only_named(&queue2);
+    let predicted2 = project_all(&scan1, &queue2);
+    assert_eq!(disk_of(&predicted2.scan, number).extended, None, "the preview must drop the extended partition");
+    let (scan2, disk2) = apply_queue(&queue2, number);
+    show(&disk2);
+    assert_same_shape("after the last deletion", disk_of(&predicted2.scan, number), &disk2);
+    assert_eq!(disk2.extended, None, "the extended partition is still there after its last logical partition went");
+    assert!(disk2.items.iter().all(|i| i.kind != Kind::Logical), "a logical partition is left");
+    assert_eq!(disk2.style, "MBR", "the table style changed");
+    assert_kept(&kept, &disk2);
+    assert_eq!(snapshot(&scan2, number), others, "other disks changed");
+    assert!(!scan2.used_letters.contains(&last.1), "the letter {}: was not freed", last.1);
+    println!(
+        "   what Windows reports now:\n{}",
+        disks::run_powershell(
+            "Get-Partition -DiskNumber ([int]$env:PM_DISK) | Format-Table PartitionNumber,DriveLetter,Type,Offset,Size -AutoSize | Out-String",
+            &[("PM_DISK", number.to_string())]
+        )
+        .expect("could not list the partitions")
+    );
+    println!("\nAll correct: the logical partitions and the extended one are gone; {} partition(s) untouched.", kept.len());
 }

@@ -382,11 +382,10 @@ fn plan_blocker(scan: &Scan, disk: &Disk, prefer: Option<u64>) -> Option<String>
     ops::check_create_disk(scan, disk).err().or_else(|| plan::find_area(disk, prefer).err())
 }
 
-/// The split-disk dialog ("Particionar disco", several partitions) or the create-partition one
-/// ("Crear partición", a single partition): it is the same dialog, only `multi` differs.
+/// The "Particionar disco" dialog, which "Crear partición" opens too: the same window, only it starts with one
+/// partition instead of two.
 /// Holds the chosen free area, the plan and the partition being edited.
 struct PlanSession {
-    multi: bool,
     area: plan::Area,
     /// The disk the area comes from, to work the area out again when the table style changes.
     disk: Disk,
@@ -399,14 +398,14 @@ struct PlanSession {
 impl PlanSession {
     /// `scan` is the preview of the queue: the free space it offers, and the letters, are what is left once the
     /// operations already queued have run.
-    fn new(scan: &Scan, disk: &Disk, prefer: Option<u64>, multi: bool) -> Result<Self, String> {
+    fn new(scan: &Scan, disk: &Disk, prefer: Option<u64>, parts: usize) -> Result<Self, String> {
         if let Some(reason) = plan_blocker(scan, disk, prefer) {
             return Err(reason);
         }
         let area = plan::find_area(disk, prefer)?;
         let letters = ops::free_letters(scan);
-        let plan = plan::Plan::new(area.size, area.style, if multi { 2 } else { 1 }, letters, area.existing_primaries);
-        Ok(PlanSession { multi, disk: disk.clone(), area, plan, sel: 0, error: String::new() })
+        let plan = plan::Plan::new(area.size, area.style, parts, letters, area.existing_primaries);
+        Ok(PlanSession { disk: disk.clone(), area, plan, sel: 0, error: String::new() })
     }
 
     /// The operation that will be put in the queue on accepting. Fails if the plan is not valid or if
@@ -428,12 +427,12 @@ impl PlanSession {
         let i = self.selected();
         let v = value.trim();
         match field {
-            "count" if self.multi => {
+            "count" => {
                 if let Ok(n) = v.parse::<usize>() {
                     self.plan.set_count(n);
                 }
             }
-            "style" if self.multi && self.area.empty_disk => {
+            "style" if self.area.empty_disk => {
                 if let Some(style) = Style::parse(v) {
                     // The free space at the start depends on the style (GPT leaves 16 MiB for the reserved
                     // partition Windows adds when it converts the disk): the area is worked out again for it.
@@ -497,7 +496,7 @@ impl PlanSession {
         let by = plan::step_for(self.plan.total);
         let nudge = |v: u64| if dir >= 0 { v.saturating_add(by) } else { v.saturating_sub(by) };
         match field {
-            "count" if self.multi => {
+            "count" => {
                 let n = self.plan.count();
                 self.plan.set_count(if dir >= 0 { n + 1 } else { n.saturating_sub(1) });
             }
@@ -521,15 +520,11 @@ impl PlanSession {
             _ => {}
         }
     }
-
-    fn title(&self) -> &'static str {
-        if self.multi { "Particionar disco" } else { "Crear partición" }
-    }
 }
 
 /// Which disk and which gap get divided: the chosen disk (its largest gap) or the selected gap, as the
 /// preview of the queue shows them.
-fn start_plan(st: &State, row: i32, multi: bool) -> Result<PlanSession, String> {
+fn start_plan(st: &State, row: i32, parts: usize) -> Result<PlanSession, String> {
     if st.scan.is_none() {
         return Err("Aún no se han leído los discos.".into());
     }
@@ -540,7 +535,7 @@ fn start_plan(st: &State, row: i32, multi: bool) -> Result<PlanSession, String> 
         (None, None) => (None, None),
     };
     let disk = disk.ok_or("Elige primero un disco o un espacio sin asignar.")?;
-    PlanSession::new(scan, disk, prefer, multi)
+    PlanSession::new(scan, disk, prefer, parts)
 }
 
 /// Everything the dialog draws, computed from the session.
@@ -593,9 +588,7 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
     let spec = plan.to_spec(&s.area, disk);
     let issue = if s.error.is_empty() { spec.as_ref().err().cloned().unwrap_or_default() } else { s.error.clone() };
     let disk_style = Style::of_disk(&disk.style);
-    let style_note = if !s.multi {
-        ""
-    } else if disk.style.eq_ignore_ascii_case("RAW") {
+    let style_note = if disk.style.eq_ignore_ascii_case("RAW") {
         "El disco no está inicializado: se inicializará con este estilo."
     } else if !s.area.empty_disk {
         "El disco ya tiene particiones: no se puede cambiar el estilo."
@@ -613,10 +606,6 @@ fn plan_state(scan: &Scan, s: &PlanSession) -> PlanState {
     };
 
     PlanState {
-        multi: s.multi,
-        title: s.title().into(),
-        strip_heading: if s.multi { "Así quedará el disco" } else { "" }.into(),
-        bar_heading: if s.multi { "" } else { "Tamaño y posición" }.into(),
         count: plan.count().to_string().into(),
         style: plan.style.name().into(),
         style_locked: !s.area.empty_disk,
@@ -1095,7 +1084,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move |mode| {
             let ui = weak.unwrap();
             let mut st = lock(&shared);
-            match start_plan(&st, ui.get_selected(), mode == "split") {
+            match start_plan(&st, ui.get_selected(), if mode == "split" { 2 } else { 1 }) {
                 Ok(session) => {
                     st.plan = Some(session);
                     push_plan(&ui, &st);
@@ -1284,23 +1273,30 @@ mod tests {
         Scan { used_letters: vec!['C', 'D', 'F'], disks, ..Default::default() }
     }
 
-    fn session(multi: bool) -> PlanSession {
-        PlanSession::new(&scan(vec![]), &empty_disk(), None, multi).unwrap()
+    fn session(parts: usize) -> PlanSession {
+        PlanSession::new(&scan(vec![]), &empty_disk(), None, parts).unwrap()
     }
 
     #[test]
-    fn both_dialogs_are_the_same_session_in_two_modes() {
-        let split = session(true);
-        assert_eq!((split.plan.count(), split.title()), (2, "Particionar disco"));
-        let create = session(false);
-        assert_eq!((create.plan.count(), create.title()), (1, "Crear partición"));
+    fn creating_and_splitting_are_the_same_dialog_with_a_different_starting_count() {
+        let split = session(2);
+        let mut create = session(1);
+        assert_eq!((split.plan.count(), create.plan.count()), (2, 1));
         // The letters come from the system's free ones (C, D and F are taken).
         assert_eq!(split.plan.parts.iter().map(|p| p.letter).collect::<Vec<_>>(), [Some('E'), Some('G')]);
+        // "Crear partición" has the whole dialog: it can change the number of partitions and the table style of an empty disk.
+        create.set_field("count", "3");
+        assert_eq!(create.plan.count(), 3);
+        create.set_field("count", "1");
+        create.set_field("style", "MBR");
+        let state = plan_state(&scan(vec![empty_disk()]), &create);
+        assert_eq!((state.style.as_str(), state.style_locked), ("MBR", false));
+        assert_eq!(state.count.as_str(), "1");
     }
 
     #[test]
     fn typed_values_are_interpreted_and_bad_ones_ignored() {
-        let mut s = session(true);
+        let mut s = session(2);
         s.set_field("count", "4");
         assert_eq!(s.plan.count(), 4);
         s.set_field("count", "abc");
@@ -1320,7 +1316,7 @@ mod tests {
 
     #[test]
     fn letters_labels_formats_and_clusters() {
-        let mut s = session(true);
+        let mut s = session(2);
         s.set_field("letter", "g:"); // already used by the second partition
         assert_eq!(s.plan.parts[0].letter, Some('E'));
         s.set_field("letter", "H:");
@@ -1347,22 +1343,23 @@ mod tests {
     }
 
     #[test]
-    fn table_style_changes_only_when_splitting_an_empty_disk() {
-        let mut s = session(true);
+    fn table_style_changes_only_on_an_empty_disk_whichever_way_the_dialog_was_opened() {
+        let mut s = session(2);
         s.set_field("style", "MBR");
         assert_eq!(s.plan.style, Style::Mbr);
         s.set_field("style", "otro");
         assert_eq!(s.plan.style, Style::Mbr);
 
-        let mut create = session(false);
+        // "Crear partición" opens the same dialog, so it can change the table of an empty disk too.
+        let mut create = session(1);
         create.set_field("style", "MBR");
-        assert_eq!(create.plan.style, Style::Gpt, "creating a partition does not touch the table");
+        assert_eq!(create.plan.style, Style::Mbr);
 
         let used = disk(vec![
             item(Kind::Data, MIB, 10 * GIB),
             item(Kind::Unallocated, 10 * GIB + MIB, 90 * GIB - MIB),
         ]);
-        let mut s = PlanSession::new(&scan(vec![]), &used, None, true).unwrap();
+        let mut s = PlanSession::new(&scan(vec![]), &used, None, 2).unwrap();
         s.set_field("style", "MBR");
         assert_eq!(s.plan.style, Style::Gpt, "a disk with partitions does not change style");
     }
@@ -1371,7 +1368,7 @@ mod tests {
     fn changing_the_style_of_an_empty_mbr_disk_leaves_the_reserved_space_only_for_gpt() {
         let mut d = empty_disk();
         d.style = "MBR".into();
-        let mut s = PlanSession::new(&scan(vec![]), &d, None, true).unwrap();
+        let mut s = PlanSession::new(&scan(vec![]), &d, None, 2).unwrap();
         // It stays MBR by default: nothing is reserved, the area starts at 1 MiB.
         assert_eq!((s.area.offset, s.plan.style), (MIB, Style::Mbr));
         let whole = s.plan.total;
@@ -1392,7 +1389,7 @@ mod tests {
 
     #[test]
     fn arrows_and_dragging_move_the_edges() {
-        let mut s = session(true);
+        let mut s = session(2);
         s.step("count", 1);
         assert_eq!(s.plan.count(), 3);
         for _ in 0..5 {
@@ -1421,7 +1418,7 @@ mod tests {
 
     #[test]
     fn selection_follows_the_partition_count() {
-        let mut s = session(true);
+        let mut s = session(2);
         s.set_field("count", "3");
         s.sel = 2;
         s.set_field("count", "1");
@@ -1433,7 +1430,7 @@ mod tests {
     #[test]
     fn accepting_builds_a_create_operation_with_absolute_positions() {
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, 2).unwrap();
         s.set_field("label", "Datos");
         let op = s.to_op(&sc).unwrap();
         let OpKind::Create(spec) = &op.kind else { panic!("it had to be a creation") };
@@ -1454,7 +1451,7 @@ mod tests {
         let mut sys = empty_disk();
         sys.is_system = true;
         let sc = scan(vec![sys]);
-        let err = PlanSession::new(&sc, &sc.disks[0], None, true).err().unwrap();
+        let err = PlanSession::new(&sc, &sc.disks[0], None, 2).err().unwrap();
         assert!(err.contains("Windows"), "{err}");
         let ok = scan(vec![empty_disk()]);
         assert!(plan_blocker(&ok, &ok.disks[0], None).is_none());
@@ -1463,7 +1460,7 @@ mod tests {
     #[test]
     fn the_dialog_blocks_accept_for_what_cannot_be_applied_yet() {
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, 2).unwrap();
         assert!(plan_state(&sc, &s).can_accept);
         // Logical on MBR: the layout is valid, but it cannot really be written yet.
         s.set_field("style", "MBR");
@@ -1483,11 +1480,11 @@ mod tests {
         let mut raw = empty_disk();
         raw.style = "RAW".into();
         let sc = scan(vec![raw]);
-        let s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
+        let s = PlanSession::new(&sc, &sc.disks[0], None, 2).unwrap();
         assert!(plan_state(&sc, &s).style_note.contains("no está inicializado"));
 
         let sc = scan(vec![empty_disk()]);
-        let mut s = PlanSession::new(&sc, &sc.disks[0], None, true).unwrap();
+        let mut s = PlanSession::new(&sc, &sc.disks[0], None, 2).unwrap();
         assert_eq!(plan_state(&sc, &s).style_note, "");
         s.set_field("style", "MBR");
         assert!(plan_state(&sc, &s).style_note.contains("reinicializará"));
@@ -1515,7 +1512,7 @@ mod tests {
     /// Plans a creation of one partition of `size_gb` GB in the largest free space of disk 0 and queues it.
     fn queue_creation(st: &mut State, size_gb: &str) {
         st.selected_disk = Some(0);
-        let mut s = start_plan(st, -1, false).unwrap();
+        let mut s = start_plan(st, -1, 1).unwrap();
         s.set_field("size", size_gb);
         let op = s.to_op(&st.view.scan).unwrap();
         queue(st, op);
@@ -1532,15 +1529,15 @@ mod tests {
         let mut st = state(vec![two_blocks]);
 
         // With nothing chosen it is not known what to split.
-        assert!(start_plan(&st, -1, true).is_err());
+        assert!(start_plan(&st, -1, 2).is_err());
         // A chosen disk: its largest gap is divided.
         st.selected_disk = Some(0);
-        assert_eq!(start_plan(&st, -1, true).unwrap().area.raw_offset, 12 * GIB + MIB);
+        assert_eq!(start_plan(&st, -1, 2).unwrap().area.raw_offset, 12 * GIB + MIB);
         // A chosen gap: that one, even if it is the smallest.
         st.selected_disk = None;
-        assert_eq!(start_plan(&st, 1, false).unwrap().area.raw_offset, MIB);
+        assert_eq!(start_plan(&st, 1, 1).unwrap().area.raw_offset, MIB);
         // A partition holding data cannot be split: it falls back to the disk's largest gap.
-        assert_eq!(start_plan(&st, 2, true).unwrap().area.raw_offset, 12 * GIB + MIB);
+        assert_eq!(start_plan(&st, 2, 2).unwrap().area.raw_offset, 12 * GIB + MIB);
     }
 
     #[test]
@@ -1551,7 +1548,7 @@ mod tests {
         let first = row_at(&st, MIB);
         assert!(st.item(first).unwrap().1.kind == Kind::Data && st.view.is_pending(st.item(first).unwrap().0, st.item(first).unwrap().1));
         st.selected_disk = Some(0);
-        let second = start_plan(&st, -1, false).unwrap();
+        let second = start_plan(&st, -1, 1).unwrap();
         assert_eq!(second.area.raw_offset, MIB + 20 * GIB);
         // E: went to the first partition, so the second one is offered the next free letter.
         assert_eq!(second.plan.parts[0].letter, Some('G'));
@@ -1725,6 +1722,6 @@ mod tests {
     fn no_operation_is_built_before_the_disks_are_read() {
         let st = State::default();
         assert!(build_op(&st, 0, "delete", "", "").is_err());
-        assert!(start_plan(&st, -1, true).is_err());
+        assert!(start_plan(&st, -1, 2).is_err());
     }
 }

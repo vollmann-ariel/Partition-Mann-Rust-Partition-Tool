@@ -31,12 +31,8 @@ export struct DiagItem {
     detail: string,
 }
 
-// Everything the "Particionar disco" / "Crear partición" dialog shows (the same one for both). Rust computes it.
+// Everything the "Particionar disco" dialog shows ("Crear partición" opens the same one). Rust computes it.
 export struct PlanState {
-    multi: bool,            // true: divides among several; false: creates a single one
-    title: string,
-    strip-heading: string,
-    bar-heading: string,
     count: string,
     style: string,
     style-locked: bool,

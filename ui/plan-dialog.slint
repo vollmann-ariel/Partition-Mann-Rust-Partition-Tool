@@ -128,8 +128,8 @@ component EdgeBar inherits Rectangle {
 }
 
 // Dialog to divide a block of unallocated space among one or several new partitions.
-// It serves for "Particionar disco" (several; `st.multi`) and for "Crear partición" (one): only the top
-// row changes, which does not exist in the second case. Rust computes everything and it arrives ready-made in `st`.
+// It is the dialog of "Particionar disco" and also of "Crear partición", which only starts with one partition.
+// Rust computes everything and it arrives ready-made in `st`.
 export component PlanDialog inherits ModalCard {
     in property <PlanState> st;
     in-out property <bool> advanced: false;
@@ -140,12 +140,12 @@ export component PlanDialog inherits ModalCard {
     callback accept();
 
     width: 860px;
-    title: root.st.title;
+    title: "Particionar disco";
     closable: true;
     help-text: "Arrastra los bordes de la partición para cambiar su tamaño, o su centro para moverla; también puedes escribir los valores. Lo rayado es espacio que queda sin asignar. Si hay varias, pulsa una en la tira del disco para editarla. «Aceptar» no escribe nada todavía: añade la operación a la cola, y se ejecuta en el disco al pulsar «Aplicar».";
 
-    // How many partitions and with which table type (only when splitting).
-    if root.st.multi: HorizontalLayout {
+    // How many partitions and with which table type.
+    HorizontalLayout {
         spacing: 8px;
         height: 30px;
         Text { text: "Dividir en"; font-size: 13px; color: Theme.text; vertical-alignment: center; }
@@ -175,8 +175,8 @@ export component PlanDialog inherits ModalCard {
         }
     }
 
-    if root.st.strip-heading != "": Text {
-        text: root.st.strip-heading;
+    Text {
+        text: "Así quedará el disco";
         font-size: 13px;
         font-weight: 700;
         color: Theme.text;
@@ -212,13 +212,6 @@ export component PlanDialog inherits ModalCard {
                 clicked => { root.select(c.id); }
             }
         }
-    }
-
-    if root.st.bar-heading != "": Text {
-        text: root.st.bar-heading;
-        font-size: 13px;
-        font-weight: 700;
-        color: Theme.text;
     }
 
     EdgeBar {

@@ -678,6 +678,16 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
     });
 }
 
+/// What a double click on a partition opens: the root of its drive, as the disk really is. Only a partition that
+/// exists on the disk (same start and size) and has a letter qualifies: one the queue is going to create is not
+/// there yet, and one whose letter the queue changes still answers to the letter it has now.
+fn folder_to_open(st: &State, id: i32) -> Option<String> {
+    let (disk, it) = st.item(id)?;
+    let real = st.scan.as_ref()?.disks.iter().find(|d| d.number == disk.number)?;
+    let real = real.items.iter().find(|i| i.number.is_some() && i.offset == it.offset && i.size == it.size)?;
+    real.letter.map(|l| format!("{l}:\\"))
+}
+
 /// "Borrar todo" on the chosen disk: one delete per partition, each checked the same way as a single delete.
 fn build_delete_all(st: &State) -> Result<Vec<QueuedOp>, String> {
     if st.scan.is_none() {
@@ -1058,6 +1068,19 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        }
+    });
+
+    // Double click on a partition with a drive letter: its folder opens in the file explorer.
+    ui.on_open_folder({
+        let (weak, shared) = (ui.as_weak(), shared.clone());
+        move |id| {
+            let ui = weak.unwrap();
+            let st = lock(&shared);
+            let Some(path) = folder_to_open(&st, id) else { return };
+            if let Err(e) = std::process::Command::new("explorer.exe").arg(&path).spawn() {
+                ui.set_status(format!("No se pudo abrir {path}: {e}").into());
+            }
         }
     });
 
@@ -1683,6 +1706,29 @@ mod tests {
         let op = build_set_style(&st).unwrap();
         queue(&mut st, op);
         assert_eq!(st.view.scan.disks[0].style, "MBR");
+    }
+
+    #[test]
+    fn a_double_click_opens_only_real_partitions_with_a_drive_letter() {
+        let mut st = state(vec![disk_with_two_partitions()]);
+        assert_eq!(folder_to_open(&st, row_at(&st, MIB)).as_deref(), Some("F:\\"));
+        assert_eq!(folder_to_open(&st, row_at(&st, 20 * GIB + MIB)).as_deref(), Some("G:\\"));
+        // Free space has nothing to open, and neither has a row that does not exist.
+        assert_eq!(folder_to_open(&st, row_at(&st, 10 * GIB + MIB)), None);
+        assert_eq!(folder_to_open(&st, 99), None);
+        // A queued letter change is not on the disk yet: the partition still answers to the letter it has.
+        let op = build_op(&st, row_at(&st, MIB), "letter", "H", "").unwrap();
+        queue(&mut st, op);
+        assert_eq!(folder_to_open(&st, row_at(&st, MIB)).as_deref(), Some("F:\\"));
+        // What the queue is going to create is not on the disk yet.
+        queue_creation(&mut st, "5");
+        let pending: Vec<i32> = (0..10).filter(|id| st.item(*id).is_some_and(|(d, it)| st.view.is_pending(d, it) && it.number.is_some())).collect();
+        assert!(!pending.is_empty(), "the created partition is on the preview");
+        for id in pending {
+            if st.item(id).is_some_and(|(_, it)| it.offset != MIB) {
+                assert_eq!(folder_to_open(&st, id), None);
+            }
+        }
     }
 
     #[test]

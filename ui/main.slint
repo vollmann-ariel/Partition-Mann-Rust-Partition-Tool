@@ -16,6 +16,7 @@ component TableRow inherits Rectangle {
     in property <bool> selected;
     in property <bool> alt;
     callback clicked();
+    callback opened();
     // Right click, with the position in window coordinates.
     callback context(length, length);
     height: root.data.header ? 34px : 32px;
@@ -43,6 +44,7 @@ component TableRow inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -143,6 +145,8 @@ export component MainWindow inherits Window {
     callback refresh();
     callback select(int);
     callback select-disk(int);
+    // Double click on a partition (map or list): opens its drive in the file explorer.
+    callback open-folder(int);
     callback plan-open(string);
     callback plan-select(int);
     callback plan-drag(string, float);
@@ -365,6 +369,7 @@ export component MainWindow inherits Window {
                                             disk-selected: root.selected-disk == di;
                                             pick(id) => { root.select(id); }
                                             pick-disk => { root.select-disk(di); }
+                                            open-part(id) => { root.open-folder(id); }
                                             context-disk(x, y) => { root.select-disk(di); root.open-menu(x, y); }
                                             context-part(id, x, y) => { root.select(id); root.open-menu(x, y); }
                                         }
@@ -402,6 +407,11 @@ export component MainWindow inherits Window {
                                                     root.select-disk(r.disk);
                                                 } else {
                                                     root.select(r.id);
+                                                }
+                                            }
+                                            opened => {
+                                                if (!r.header) {
+                                                    root.open-folder(r.id);
                                                 }
                                             }
                                             context(x, y) => {

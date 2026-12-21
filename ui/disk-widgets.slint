@@ -11,6 +11,8 @@ export component PartCell inherits Rectangle {
     // Narrower cells, for strips with many partitions (new-partitions dialog).
     in property <bool> compact: false;
     callback clicked();
+    // Double click: opens the partition's folder when it has a drive letter (Rust decides).
+    callback opened();
     // Right click, with the pointer position in window coordinates.
     callback context(length, length);
     horizontal-stretch: root.part.weight * 100;
@@ -81,6 +83,7 @@ export component PartCell inherits Rectangle {
     ta := TouchArea {
         enabled: root.interactive;
         clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -96,6 +99,8 @@ export component DiskCard inherits Rectangle {
     in property <bool> disk-selected: false;
     callback pick(int);
     callback pick-disk();
+    // Double click on a partition: its id.
+    callback open-part(int);
     // Right click on the card (the whole disk) or on one of its partitions: id, then pointer position.
     callback context-disk(length, length);
     callback context-part(int, length, length);
@@ -160,6 +165,7 @@ export component DiskCard inherits Rectangle {
                 part: p;
                 selected: root.selected == p.id;
                 clicked => { root.pick(p.id); }
+                opened => { root.open-part(p.id); }
                 context(x, y) => { root.context-part(p.id, x, y); }
             }
         }

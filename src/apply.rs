@@ -92,6 +92,7 @@ mod tests {
                 read_only: false,
                 health: "Healthy".into(),
                 items: with_gaps(vec![part('F', MIB, 10 * GIB)], 100 * GIB),
+                extended: None,
             }],
             ..Default::default()
         }

@@ -235,8 +235,8 @@ pub fn check_letter(scan: &Scan, disk: &Disk, it: &Item) -> Result<(), String> {
 }
 
 /// Can this partition be deleted? Unlike the others it needs no drive letter (an old Linux partition has none),
-/// but it is stricter about the disk: never the one that holds Windows. Logical partitions wait until the
-/// extended partition that contains them can be handled too.
+/// but it is stricter about the disk: never the one that holds Windows. A logical partition can go too; the
+/// extended partition around it goes with the last one (see `DELETE_SCRIPT`).
 pub fn check_delete(scan: &Scan, disk: &Disk, it: &Item) -> Result<(), String> {
     if it.kind == Kind::Unallocated || it.number.is_none() {
         return Err("El espacio no asignado no se puede eliminar.".into());
@@ -247,11 +247,7 @@ pub fn check_delete(scan: &Scan, disk: &Disk, it: &Item) -> Result<(), String> {
     if holds_windows(scan, disk) {
         return Err("Este disco contiene Windows o es de arranque: de momento no se eliminan particiones en él.".into());
     }
-    protected_check(scan, it, it.letter)?;
-    if it.kind == Kind::Logical {
-        return Err("Las particiones lógicas (MBR) todavía no se pueden eliminar.".into());
-    }
-    Ok(())
+    protected_check(scan, it, it.letter)
 }
 
 /// "Borrar todo": every partition of the disk, each one under the rules of `check_delete`. If a single one
@@ -472,8 +468,11 @@ if ($letter -ne [string]$env:PM_LETTER -or [uint64]$p.Size -ne [uint64]$env:PM_S
 ";
 
 /// Deletes the partition `FIND_PARTITION` found: the only place in the application that removes one. It
-/// refuses, on its own account, the disk that holds Windows and any system, boot, extended or logical
-/// partition, and removes it by number only after that exact partition was found by position, size and letter.
+/// refuses, on its own account, the disk that holds Windows and any system, boot or extended partition, and
+/// removes it by number only after that exact partition was found by position, size and letter.
+/// A logical partition lives inside the extended one. When it is the last one left there, the (now empty)
+/// extended partition is removed in the same step, so the space becomes free for real. Windows may do that by
+/// itself; the script only removes what is still there, and only an extended partition with nothing inside.
 const DELETE_SCRIPT: &str = "\
 if ($d.IsSystem -or $d.IsBoot) {
     throw 'El disco contiene Windows o es de arranque.'
@@ -482,10 +481,23 @@ if ($p.IsBoot -or $p.IsSystem) {
     throw 'Es una partición de sistema o de arranque de Windows.'
 }
 $type = [string]$p.Type
-if ($type -like '*Extended*' -or $type -eq 'Logical') {
-    throw 'Las particiones extendidas y lógicas todavía no se eliminan.'
+if ($type -like '*Extended*') {
+    throw 'Las particiones extendidas no se eliminan por separado.'
 }
-Remove-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -Confirm:$false
+$numbers = @([int]$p.PartitionNumber)
+if ($type -eq 'Logical') {
+    $others = @(Get-Partition -DiskNumber $d.Number | Where-Object { [int]$_.PartitionNumber -ne [int]$p.PartitionNumber })
+    $ext = @($others | Where-Object { ([string]$_.Type) -like '*Extended*' })
+    if ($ext.Count -eq 1) {
+        $from = [uint64]$ext[0].Offset
+        $to = $from + [uint64]$ext[0].Size
+        $inside = @($others | Where-Object { [int]$_.PartitionNumber -ne [int]$ext[0].PartitionNumber -and [uint64]$_.Offset -ge $from -and [uint64]$_.Offset -lt $to })
+        if ($inside.Count -eq 0) { $numbers += [int]$ext[0].PartitionNumber }
+    }
+}
+foreach ($n in $numbers) {
+    Remove-Partition -DiskNumber $d.Number -PartitionNumber $n -Confirm:$false
+}
 ";
 
 /// Creates the partitions and formats them. Checks the disk again before touching it and only uses
@@ -738,6 +750,7 @@ mod tests {
             read_only: false,
             health: "Healthy".into(),
             items,
+            extended: None,
         }
     }
 
@@ -920,9 +933,9 @@ mod tests {
         assert_eq!(got.len(), 2, "the free space is not a partition");
 
         // One partition that cannot go refuses the whole action, and says which one.
-        let logical = item(Some('G'), Kind::Logical);
-        let why = check_delete_all(&scan(), &disk(vec![a, logical])).unwrap_err();
-        assert!(why.starts_with("G:") && why.contains("lógicas"), "{why}");
+        let running = item(Some('D'), Kind::Data);
+        let why = check_delete_all(&scan(), &disk(vec![a, running])).unwrap_err();
+        assert!(why.starts_with("D:") && why.contains("aplicación"), "{why}");
 
         assert!(check_delete_all(&scan(), &disk(vec![])).is_err(), "nothing to delete");
         assert!(check_delete_all(&scan(), &disk(vec![item(None, Kind::Unallocated)])).is_err());
@@ -960,12 +973,15 @@ mod tests {
     }
 
     #[test]
-    fn delete_refuses_gaps_logical_partitions_and_unavailable_disks() {
+    fn delete_accepts_logical_partitions_but_refuses_gaps_and_unavailable_disks() {
         let mut gap = item(None, Kind::Unallocated);
         gap.number = None;
         assert!(check_delete(&scan(), &disk(vec![gap.clone()]), &gap).is_err());
+        // A logical partition goes under the same rules as any other (letter, Windows disk...).
         let logical = item(Some('G'), Kind::Logical);
-        assert!(check_delete(&scan(), &disk(vec![logical.clone()]), &logical).unwrap_err().contains("lógicas"));
+        assert_eq!(check_delete(&scan(), &disk(vec![logical.clone()]), &logical), Ok(()));
+        let running = item(Some('D'), Kind::Logical);
+        assert!(check_delete(&scan(), &disk(vec![running.clone()]), &running).is_err());
         let it = item(Some('F'), Kind::Data);
         let changes: [fn(&mut Disk); 2] = [|d| d.offline = true, |d| d.read_only = true];
         for change in changes {
@@ -1052,6 +1068,20 @@ mod tests {
         for guard in ["$d.IsSystem", "$p.IsBoot", "Extended"] {
             assert!(at(guard) < remove, "{guard} is checked after removing");
         }
+    }
+
+    /// The extended partition is only ever removed together with the last logical one: it is added to the list
+    /// of numbers to remove only when it is the single extended partition and nothing else lies inside it.
+    #[test]
+    fn delete_script_removes_the_extended_partition_only_when_it_is_left_empty() {
+        let script = DELETE_SCRIPT;
+        let at = |text: &str| script.find(text).unwrap_or_else(|| panic!("the script lacks {text}"));
+        assert!(script.contains("-eq 'Logical'"), "only a logical partition can bring the extended one with it");
+        assert!(script.contains("$ext.Count -eq 1") && script.contains("$inside.Count -eq 0"));
+        assert!(at("$inside.Count -eq 0") < at("$numbers +="), "the extended one is added after checking it is empty");
+        assert!(at("$numbers +=") < at("Remove-Partition"), "everything to remove is decided before removing");
+        // It never removes an extended partition on its own account.
+        assert!(at("throw 'Las particiones extendidas") < at("$numbers = "));
     }
 
     /// Runs the real script with a disk number that does not exist: it must fail on the first line, with

@@ -23,7 +23,7 @@ read-only mode; start it with `--simulate` to check every operation without writ
 | --- | --- |
 | Disk and partition map, per-partition details, health and Windows 11 readiness summary, BitLocker padlock (closed: protected or locked; open: encrypted, or partly, with the protection off) | Real (read-only) |
 | **Split disk / Create partition** (size, free space before and after, primary or logical layout, file system, label, drive letter, cluster size, MBR or GPT for an empty or uninitialized disk) | Real (primary partitions only; logical partitions are shown in the planner but refused when applying) |
-| **Format**, **change label**, **change drive letter**, **delete partition**, **delete all** (queues one delete per partition of the chosen disk; it is refused as a whole if any of them cannot be deleted) | Real (deleting is refused for the disk that holds Windows, for system / boot partitions, for the Windows drive and for the drive the app runs from; logical partitions of an MBR disk cannot be deleted yet) |
+| **Format**, **change label**, **change drive letter**, **delete partition**, **delete all** (queues one delete per partition of the chosen disk; it is refused as a whole if any of them cannot be deleted) | Real (deleting is refused for the disk that holds Windows, for system / boot partitions, for the Windows drive and for the drive the app runs from; deleting a logical partition of an MBR disk also removes the extended partition that held it once it is empty) |
 | **Stacked changes**: everything you queue is drawn on the disk map right away (pending partitions are marked in amber), and the next change is planned on that result, so you can create, label, format, re-letter and delete one on top of the other and apply the whole list in one go | Real |
 | Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
 
@@ -42,7 +42,7 @@ re-lettered, a disk added or removed). It never refreshes on its own, so a plan 
   Windows display language or regional settings, but this has only been run on Windows 11 in
   Spanish. The confirmation word has to be typed with Latin letters.
 - Only primary partitions can be created. Logical partitions in an MBR layout are refused when applying,
-  and they cannot be deleted yet (the extended partition that holds them would have to be handled too).
+  and the free space inside an extended partition is not offered for new partitions.
 - Deleting is not offered on the disk that holds Windows at all, not even for its data partitions.
 - Applying stops at the first operation that fails; the ones after it are not run and the queue is
   emptied, so what is left has to be queued again.

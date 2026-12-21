@@ -80,6 +80,9 @@ pub struct Disk {
     /// Status reported by Windows ("Healthy", "Warning"...). Empty if it could not be read.
     pub health: String,
     pub items: Vec<Item>,
+    /// Start and end of the extended partition (MBR) that holds the logical ones. It is not an item of its own:
+    /// it is only a container, so the map shows its logical partitions and the free space around them.
+    pub extended: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -399,6 +402,7 @@ fn build(raw: Raw) -> Scan {
                 read_only: d.is_read_only,
                 health: d.health.clone().unwrap_or_default(),
                 items,
+                extended: ext,
             }
         })
         .collect();
@@ -479,6 +483,7 @@ mod tests {
             read_only: false,
             health: String::new(),
             items,
+            extended: None,
         };
         Scan { disks: vec![disk], ..Scan::default() }
     }

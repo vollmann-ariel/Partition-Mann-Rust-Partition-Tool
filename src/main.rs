@@ -1205,6 +1205,7 @@ mod tests {
             read_only: false,
             health: "Healthy".into(),
             items,
+            extended: None,
         }
     }
 

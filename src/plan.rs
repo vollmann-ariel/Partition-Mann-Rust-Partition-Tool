@@ -470,6 +470,15 @@ pub fn usable(disk: &Disk, it: &Item) -> Option<(u64, u64)> {
     if end >= disk.size {
         end = end.saturating_sub(TAIL);
     }
+    // Free space inside the extended partition only takes logical partitions, which cannot be created yet:
+    // keep the larger piece of the gap that lies outside it.
+    if let Some((from, to)) = disk.extended.filter(|&(from, to)| start < to && end > from) {
+        let before = (start, from.min(end));
+        let after = (to.max(start), end);
+        let (s, e) = if from.saturating_sub(start) >= end.saturating_sub(to) { before } else { after };
+        start = ceil_mib(s);
+        end = e;
+    }
     let size = floor_mib(end).checked_sub(start)?;
     (size >= MIN_AREA).then_some((start, size))
 }
@@ -478,7 +487,7 @@ pub fn usable(disk: &Disk, it: &Item) -> Option<(u64, u64)> {
 /// count as a single one (the extended partition that contains them).
 pub fn primaries(disk: &Disk) -> usize {
     disk.items.iter().filter(|i| matches!(i.kind, Kind::Primary | Kind::Recovery)).count()
-        + usize::from(disk.items.iter().any(|i| i.kind == Kind::Logical))
+        + usize::from(disk.extended.is_some() || disk.items.iter().any(|i| i.kind == Kind::Logical))
 }
 
 /// Picks which gap to divide: the requested one (by its position) or, failing that, the largest.
@@ -804,6 +813,7 @@ mod tests {
             read_only: false,
             health: "Healthy".into(),
             items,
+            extended: None,
         }
     }
 

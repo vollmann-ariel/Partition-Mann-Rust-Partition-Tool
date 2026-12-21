@@ -101,6 +101,10 @@ pub fn step(scan: &mut Scan, touched: &mut Touched, op: &QueuedOp) -> Result<(),
             if let Some(l) = gone.letter {
                 used_letters.retain(|c| *c != l);
             }
+            // The last logical partition takes the extended one with it (the delete script does the same).
+            if gone.kind == Kind::Logical && !disk.items.iter().any(|i| i.kind == Kind::Logical) {
+                disk.extended = None;
+            }
             // Its space joins the free space around it.
             disk.items = with_gaps(std::mem::take(&mut disk.items), disk.size);
             touched.remove(&key);
@@ -185,6 +189,7 @@ mod tests {
                 read_only: false,
                 health: "Healthy".into(),
                 items,
+                extended: None,
             }],
             ..Default::default()
         }
@@ -284,6 +289,62 @@ mod tests {
         let gpt = [create(&blank("GPT"), Style::Gpt, |s| vec![vol(s, GIB, None, "NTFS", "")])];
         let it = project(&blank("GPT"), &gpt).0.scan.disks[0].items.iter().find(|i| i.number.is_some()).unwrap().clone();
         assert_eq!((it.kind, it.letter), (Kind::Data, None));
+    }
+
+    /// 100 GiB MBR disk: a primary F: and, after it, an extended partition (20 GiB) with logical G: and H: inside.
+    fn with_logicals() -> Scan {
+        let mut s = real();
+        let ext_start = 11 * GIB;
+        let mut f = part(Some('F'), 1, MIB, 10 * GIB);
+        f.kind = Kind::Primary;
+        let mut g = part(Some('G'), 5, ext_start + MIB, 8 * GIB);
+        g.kind = Kind::Logical;
+        let mut h = part(Some('H'), 6, ext_start + 9 * GIB + MIB, 8 * GIB);
+        h.kind = Kind::Logical;
+        s.used_letters = vec!['C', 'D', 'F', 'G', 'H'];
+        let d = &mut s.disks[0];
+        d.style = "MBR".into();
+        d.items = with_gaps(vec![f, g, h], 100 * GIB);
+        d.extended = Some((ext_start, ext_start + 20 * GIB));
+        s
+    }
+
+    #[test]
+    fn deleting_logicals_takes_the_extended_partition_with_the_last_one() {
+        let r = with_logicals();
+        let g = 11 * GIB + MIB;
+        let h = 11 * GIB + 9 * GIB + MIB;
+        // One logical partition goes: the other keeps the extended partition, and its space stays inside it.
+        let q = vec![on(&r, &[], g, OpKind::Delete)];
+        let (view, fit, why) = project(&r, &q);
+        assert_eq!((fit, why), (1, None));
+        assert_eq!(view.scan.disks[0].extended, r.disks[0].extended);
+        assert!(view.scan.disks[0].items.iter().any(|i| i.kind == Kind::Logical && i.offset == h));
+        // The last one goes too: the extended partition is gone and a primary can be created there again.
+        let mut q = q;
+        q.push(on(&r, &q, h, OpKind::Delete));
+        let (view, fit, why) = project(&r, &q);
+        assert_eq!((fit, why), (2, None));
+        assert_eq!(view.scan.disks[0].extended, None);
+        assert!(!view.scan.used_letters.contains(&'G') && !view.scan.used_letters.contains(&'H'));
+        let last = view.scan.disks[0].items.last().unwrap();
+        assert_eq!((last.kind, last.offset), (Kind::Unallocated, 10 * GIB + MIB));
+        assert_eq!(crate::plan::primaries(&view.scan.disks[0]), 1, "only F: is left");
+    }
+
+    #[test]
+    fn free_space_inside_the_extended_partition_is_not_offered_for_new_partitions() {
+        let r = with_logicals();
+        let disk = &r.disks[0];
+        // The gap between the primary and the first logical lies half outside the extended partition: only that
+        // half is usable. The space after the extended partition is usable whole.
+        let gaps: Vec<&Item> = disk.items.iter().filter(|i| i.kind == Kind::Unallocated).collect();
+        for gap in gaps {
+            if let Some((start, size)) = crate::plan::usable(disk, gap) {
+                let (from, to) = disk.extended.unwrap();
+                assert!(start + size <= from || start >= to, "{start} + {size} overlaps the extended partition");
+            }
+        }
     }
 
     #[test]

@@ -17,7 +17,7 @@ export component DiskOps inherits VerticalLayout {
     spacing: 0px;
 
     OpRow { menu: root.menu; icon: @image-url("icons/clone.svg"); text: "Clonar"; usable: false; }
-    OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Particionar el disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+    OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Particionar disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
     OpRow { menu: root.menu; icon: @image-url("icons/resize.svg"); text: "Ajustar la distribución del disco"; usable: false; }
     OpRow { menu: root.menu; icon: @image-url("icons/trash.svg"); text: "Borrar todo"; usable: root.reason-delete-all == ""; hint: root.reason-delete-all; clicked => { root.open-op("delete-all"); } }
     OpRow { menu: root.menu; icon: @image-url("icons/convert.svg"); text: root.init-text; usable: root.reason-init == ""; hint: root.reason-init; clicked => { root.open-op("set-style"); } }
@@ -41,7 +41,7 @@ export component PartOps inherits VerticalLayout {
 
     if root.free-space: VerticalLayout {
         spacing: 0px;
-        OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Dividir disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
+        OpRow { menu: root.menu; icon: @image-url("icons/partition.svg"); text: "Particionar disco"; usable: root.reason-split == ""; hint: root.reason-split; clicked => { root.plan-open("split"); } }
         OpRow { menu: root.menu; icon: @image-url("icons/format.svg"); text: "Formatear"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
         OpRow { menu: root.menu; icon: @image-url("icons/add.svg"); text: "Crear partición"; usable: root.reason-split == ""; clicked => { root.plan-open("create"); } }
         OpRow { menu: root.menu; icon: @image-url("icons/clean.svg"); text: "Limpiar disco"; usable: false; }

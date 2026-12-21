@@ -128,7 +128,7 @@ component EdgeBar inherits Rectangle {
 }
 
 // Dialog to divide a block of unallocated space among one or several new partitions.
-// It serves for "Dividir disco" (several; `st.multi`) and for "Crear partición" (one): only the top
+// It serves for "Particionar disco" (several; `st.multi`) and for "Crear partición" (one): only the top
 // row changes, which does not exist in the second case. Rust computes everything and it arrives ready-made in `st`.
 export component PlanDialog inherits ModalCard {
     in property <PlanState> st;

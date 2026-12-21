@@ -32,7 +32,7 @@ struct State {
     selected: Option<(u32, u64)>,
     /// Disk chosen by clicking its header (disk number). Mutually exclusive with `selected`.
     selected_disk: Option<u32>,
-    /// The split-disk / create-partition dialog ("Dividir disco" / "Crear partición"), when open.
+    /// The split-disk / create-partition dialog ("Particionar disco" / "Crear partición"), when open.
     plan: Option<PlanSession>,
     /// Counts the scans taken as the new truth (refresh, end of an apply). The change watcher drops what it
     /// read if this moved while it was reading, so a slow check cannot flag a change the app already knows.
@@ -382,7 +382,7 @@ fn plan_blocker(scan: &Scan, disk: &Disk, prefer: Option<u64>) -> Option<String>
     ops::check_create_disk(scan, disk).err().or_else(|| plan::find_area(disk, prefer).err())
 }
 
-/// The split-disk dialog ("Dividir disco", several partitions) or the create-partition one
+/// The split-disk dialog ("Particionar disco", several partitions) or the create-partition one
 /// ("Crear partición", a single partition): it is the same dialog, only `multi` differs.
 /// Holds the chosen free area, the plan and the partition being edited.
 struct PlanSession {
@@ -523,7 +523,7 @@ impl PlanSession {
     }
 
     fn title(&self) -> &'static str {
-        if self.multi { "Dividir disco" } else { "Crear partición" }
+        if self.multi { "Particionar disco" } else { "Crear partición" }
     }
 }
 
@@ -1291,7 +1291,7 @@ mod tests {
     #[test]
     fn both_dialogs_are_the_same_session_in_two_modes() {
         let split = session(true);
-        assert_eq!((split.plan.count(), split.title()), (2, "Dividir disco"));
+        assert_eq!((split.plan.count(), split.title()), (2, "Particionar disco"));
         let create = session(false);
         assert_eq!((create.plan.count(), create.title()), (1, "Crear partición"));
         // The letters come from the system's free ones (C, D and F are taken).

@@ -1,5 +1,5 @@
 //! Layout of new partitions: divides a block of unallocated space among one or
-//! several partitions (the split-disk and create-partition dialogs, "Dividir disco" and
+//! several partitions (the split-disk and create-partition dialogs, "Particionar disco" and
 //! "Crear partición", which share everything). It is only calculation: it writes nothing to any disk.
 //!
 //! All positions and sizes are multiples of 1 MiB (the usual Windows

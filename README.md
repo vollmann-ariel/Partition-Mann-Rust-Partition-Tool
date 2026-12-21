@@ -9,6 +9,14 @@ A personal-use disk partition manager for Windows, written in Rust with a [Slint
 
 ![Main window](docs/images/main-window.png)
 
+## Download
+
+Ready-to-run Windows builds are on the [Releases page](https://github.com/vollmann-ariel/Partition-Mann-Rust-Partition-Tool/releases/latest):
+download the zip, extract it and run `partition_mann.exe`. Each release is built by GitHub Actions from the
+tagged source, and its notes list the SHA-256 of the zip. The executable is not code-signed, so Windows
+SmartScreen may warn about it (More info, then Run anyway). Without administrator rights the app opens in
+read-only mode; start it with `--simulate` to check every operation without writing anything.
+
 ## What works today
 
 | Area | Status |

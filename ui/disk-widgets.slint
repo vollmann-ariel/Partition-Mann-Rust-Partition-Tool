@@ -42,7 +42,8 @@ export component PartCell inherits Rectangle {
             }
             if root.part.tone != 2: Rectangle {
                 x: 0px;
-                width: parent.width * root.part.used-frac;
+                // Never thinner than a stub, even when the partition is empty: the colour still says what kind it is.
+                width: min(parent.width, max(parent.width * root.part.used-frac, 6px));
                 height: parent.height;
                 border-radius: 4px;
                 background: root.part.tone == 1 ? Theme.bar-logical : Theme.bar-primary;

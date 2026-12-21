@@ -59,6 +59,7 @@ fn new_item(number: u32, offset: u64, size: u64, kind: Kind) -> Item {
         is_system: false,
         is_active: false,
         is_hidden: false,
+        bitlocker: None,
     }
 }
 

@@ -39,6 +39,10 @@ pub struct Item {
     pub is_system: bool,
     pub is_active: bool,
     pub is_hidden: bool,
+    /// BitLocker, for partitions with a drive letter: `None` if the volume is not encrypted, `Some(true)` if it is
+    /// protected (closed padlock) and `Some(false)` if it is encrypted, or partly, but the protection is off
+    /// (suspended, or being encrypted or decrypted: open padlock).
+    pub bitlocker: Option<bool>,
 }
 
 impl Item {
@@ -104,6 +108,7 @@ impl Scan {
                     "P{:?}|{}|{}|{:?}|{}|{}|{:?}|{}{}{}{};",
                     i.number, i.offset, i.size, i.letter, i.label, i.fs, i.kind, i.is_boot, i.is_system, i.is_active, i.is_hidden
                 );
+                let _ = write!(out, "B{:?};", i.bitlocker);
             }
         }
         out
@@ -176,6 +181,29 @@ struct Raw {
     parts: Vec<RawPart>,
     #[serde(default)]
     vols: Vec<RawVol>,
+    #[serde(default)]
+    bitlocker: Vec<RawBitLocker>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawBitLocker {
+    letter: String,
+    state: i64,
+}
+
+/// `System.Volume.BitLockerProtection`, the shell property Explorer uses for the padlock on a drive. It is
+/// undocumented but works without administrator rights. Checked on Windows 11 against `Get-BitLockerVolume`
+/// and `manage-bde`: 2 is "no BitLocker" and 4 is "decrypting" (protection off). The others follow what is
+/// known of it and were not seen on this machine: 1 on, 3 encrypting, 5 suspended, 6 locked; 0 is "unknown".
+/// Returns `None` for no BitLocker, `Some(true)` for protected or locked, `Some(false)` for encrypted
+/// (even partly) with the protection off.
+fn bitlocker_of(state: i64) -> Option<bool> {
+    match state {
+        1 | 6 => Some(true),
+        3..=5 => Some(false),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -277,6 +305,7 @@ fn unallocated(offset: u64, size: u64) -> Item {
         is_system: false,
         is_active: false,
         is_hidden: false,
+        bitlocker: None,
     }
 }
 
@@ -350,6 +379,9 @@ fn build(raw: Raw) -> Scan {
                         is_system: p.is_system.unwrap_or(false),
                         is_active: p.is_active.unwrap_or(false),
                         is_hidden: p.is_hidden.unwrap_or(false),
+                        bitlocker: first_letter(&p.letter)
+                            .and_then(|l| raw.bitlocker.iter().find(|b| first_letter(&b.letter) == Some(l)))
+                            .and_then(|b| bitlocker_of(b.state)),
                     }
                 })
                 .collect();
@@ -414,7 +446,7 @@ pub fn fmt_bytes(b: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_bytes, run_powershell, unallocated, with_gaps, Disk, Item, Kind, Scan, MIB};
+    use super::{fmt_bytes, run_powershell, unallocated, bitlocker_of, with_gaps, Disk, Item, Kind, Scan, MIB};
 
     fn part(kind: Kind, offset: u64, size: u64) -> Item {
         Item {
@@ -430,6 +462,7 @@ mod tests {
             is_system: false,
             is_active: false,
             is_hidden: false,
+            bitlocker: None,
         }
     }
 
@@ -448,6 +481,21 @@ mod tests {
             items,
         };
         Scan { disks: vec![disk], ..Scan::default() }
+    }
+
+    #[test]
+    fn bitlocker_states_map_to_the_padlock() {
+        assert_eq!([0, 2, 7].map(bitlocker_of), [None, None, None], "unknown, off and anything new: no padlock");
+        assert_eq!([1, 6].map(bitlocker_of), [Some(true), Some(true)], "protected or locked");
+        assert_eq!([3, 4, 5].map(bitlocker_of), [Some(false); 3], "encrypting, decrypting, suspended");
+    }
+
+    #[test]
+    fn the_fingerprint_notices_a_bitlocker_change() {
+        let base = scan_of(vec![part(Kind::Data, 10 * MIB, 50 * MIB)]);
+        let mut locked = base.clone();
+        locked.disks[0].items[0].bitlocker = Some(false);
+        assert_ne!(base.fingerprint(), locked.fingerprint());
     }
 
     #[test]

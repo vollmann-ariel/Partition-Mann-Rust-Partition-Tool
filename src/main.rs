@@ -165,6 +165,11 @@ fn status_text(it: &Item) -> String {
     if it.is_system { f.push("Sistema"); }
     if it.is_active { f.push("Activo"); }
     if it.is_hidden { f.push("Oculto"); }
+    match it.bitlocker {
+        Some(true) => f.push("BitLocker"),
+        Some(false) => f.push("BitLocker (sin protección)"),
+        None => {}
+    }
     if f.is_empty() { "Ninguno".into() } else { f.join(", ") }
 }
 
@@ -191,6 +196,11 @@ fn item_row(disk: &Disk, di: usize, it: &Item, id: i32, pending: bool) -> Row {
         disk: di as i32,
         locked: false,
         pending,
+        bitlocker: match it.bitlocker {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        },
     }
 }
 
@@ -342,6 +352,11 @@ fn sync_selection(ui: &MainWindow, st: &State) {
         lines.push(format!("Sistema de archivos: {}", if it.fs.is_empty() { "-" } else { &it.fs }));
     }
     lines.push(format!("Tipo: {}", kind_text(it)));
+    match it.bitlocker {
+        Some(true) => lines.push("Cifrado con BitLocker".into()),
+        Some(false) => lines.push("Cifrado con BitLocker, protección desactivada".into()),
+        None => {}
+    }
     if let Some(n) = it.number {
         let sys = if disk.is_system { ", disco del sistema" } else { "" };
         if pending {
@@ -1173,6 +1188,7 @@ mod tests {
             is_system: false,
             is_active: false,
             is_hidden: false,
+            bitlocker: None,
         }
     }
 

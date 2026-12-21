@@ -15,6 +15,7 @@ export struct Row {
     disk: int,        // index of the disk it belongs to (a disk's header chooses it)
     locked: bool,     // existing partition that the split dialog leaves untouched
     pending: bool,   // the queued operations create or change it: it is not on the disk yet
+    bitlocker: int,  // 0 none, 1 protected (closed padlock), 2 encrypted with the protection off (open padlock)
 }
 
 export struct DiskItem {

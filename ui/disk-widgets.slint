@@ -46,11 +46,18 @@ export component PartCell inherits Rectangle {
                 background: root.part.tone == 1 ? Theme.bar-logical : Theme.bar-primary;
             }
         }
-        Text {
-            text: root.part.title;
-            font-size: 13px;
-            color: Theme.text;
-            overflow: elide;
+        // Name on the left, BitLocker padlock on the right of the same line.
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.part.title;
+                font-size: 13px;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.part.bitlocker == 1: GlyphSlot { source: @image-url("icons/lock.svg"); size: 14px; tint: Theme.icon; }
+            if root.part.bitlocker == 2: GlyphSlot { source: @image-url("icons/lock-open.svg"); size: 14px; tint: Theme.icon; }
         }
         Text {
             text: root.part.total;

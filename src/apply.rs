@@ -70,6 +70,7 @@ mod tests {
             is_system: false,
             is_active: false,
             is_hidden: false,
+            bitlocker: None,
         }
     }
 

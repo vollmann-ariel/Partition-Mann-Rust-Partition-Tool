@@ -29,19 +29,21 @@ export component NavItem inherits Rectangle {
     in property <bool> selected;
     // Red dot after the text (pending notices).
     in property <bool> alert: false;
+    // Greyed out and unreachable: the section behind it is not implemented yet.
+    in property <bool> usable: true;
     callback clicked();
     height: 42px;
     border-radius: 7px;
-    background: root.selected ? Theme.sidebar-active : (ta.has-hover ? Theme.sidebar-hover : transparent);
+    background: root.selected ? Theme.sidebar-active : (root.usable && ta.has-hover ? Theme.sidebar-hover : transparent);
 
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 10px;
         spacing: 14px;
-        GlyphSlot { source: root.icon; size: 20px; tint: Theme.icon; }
+        GlyphSlot { source: root.icon; size: 20px; tint: root.usable ? Theme.icon : Theme.icon-dim; }
         Text {
             text: root.text;
-            color: Theme.text;
+            color: root.usable ? Theme.text : Theme.icon-dim;
             font-size: 14px;
             vertical-alignment: center;
             overflow: elide;
@@ -52,6 +54,7 @@ export component NavItem inherits Rectangle {
         }
     }
     ta := TouchArea {
+        enabled: root.usable;
         clicked => { root.clicked(); }
     }
 }

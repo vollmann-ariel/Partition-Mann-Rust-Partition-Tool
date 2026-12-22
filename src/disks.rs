@@ -14,7 +14,7 @@ const MIB: u64 = 1024 * 1024;
 const GAP_MIN: u64 = 8 * MIB;
 const SCAN_SCRIPT: &str = include_str!("scan.ps1");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Data,
     Primary,

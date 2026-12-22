@@ -216,16 +216,16 @@ export component MainWindow inherits Window {
                     Rectangle { height: 8px; }
                     NavItem { icon: @image-url("icons/home.svg"); text: "Bienvenido"; alert: root.diag-alerts > 0; selected: root.section == 7; clicked => { root.section = 7; } }
                     NavItem { icon: @image-url("icons/partition.svg"); text: "Gestor de partición"; selected: root.section == 0; clicked => { root.section = 0; } }
-                    NavItem { icon: @image-url("icons/clone.svg"); text: "Clonar disco"; selected: root.section == 1; clicked => { root.section = 1; } }
-                    NavItem { icon: @image-url("icons/convert.svg"); text: "Convertidor de disco"; selected: root.section == 2; clicked => { root.section = 2; } }
-                    NavItem { icon: @image-url("icons/recover.svg"); text: "Recuperar partición"; selected: root.section == 3; clicked => { root.section = 3; } }
+                    NavItem { icon: @image-url("icons/clone.svg"); text: "Clonar disco"; selected: root.section == 1; usable: false; clicked => { root.section = 1; } }
+                    NavItem { icon: @image-url("icons/convert.svg"); text: "Convertidor de disco"; selected: root.section == 2; usable: false; clicked => { root.section = 2; } }
+                    NavItem { icon: @image-url("icons/recover.svg"); text: "Recuperar partición"; selected: root.section == 3; usable: false; clicked => { root.section = 3; } }
                     Rectangle {
                         height: 17px;
                         Rectangle { y: 8px; height: 1px; background: Theme.border; }
                     }
-                    NavItem { icon: @image-url("icons/usb.svg"); text: "Medio de arranque"; selected: root.section == 4; clicked => { root.section = 4; } }
-                    NavItem { icon: @image-url("icons/clean.svg"); text: "Limpiar"; selected: root.section == 5; clicked => { root.section = 5; } }
-                    NavItem { icon: @image-url("icons/tools.svg"); text: "Herramientas integradas"; selected: root.section == 6; clicked => { root.section = 6; } }
+                    NavItem { icon: @image-url("icons/usb.svg"); text: "Medio de arranque"; selected: root.section == 4; usable: false; clicked => { root.section = 4; } }
+                    NavItem { icon: @image-url("icons/clean.svg"); text: "Limpiar"; selected: root.section == 5; usable: false; clicked => { root.section = 5; } }
+                    NavItem { icon: @image-url("icons/tools.svg"); text: "Herramientas integradas"; selected: root.section == 6; usable: false; clicked => { root.section = 6; } }
                 }
             }
 

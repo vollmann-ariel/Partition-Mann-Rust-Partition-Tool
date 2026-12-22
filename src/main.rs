@@ -3,6 +3,7 @@
 mod apply;
 mod diag;
 mod disks;
+mod handoff;
 mod ops;
 mod plan;
 mod preview;
@@ -41,6 +42,10 @@ struct State {
     undone: Vec<QueuedOp>,
     /// `--simulate`: everything is validated against the real disks but no write is executed.
     dry_run: bool,
+    /// How many operations the previous window (the one that restarted this one as administrator) handed
+    /// over. They are in `pending` and go through the same check as any queue once the disks have been read;
+    /// the window says what became of them after that first read.
+    handed_over: Option<usize>,
 }
 
 impl State {
@@ -673,9 +678,46 @@ fn start_refresh(ui: &MainWindow, shared: &Shared) {
                 Err(e) => ui.set_status(format!("Error al leer los discos: {e}").into()),
             }
             sync(&ui, &mut st);
+            if let Some(handed) = st.handed_over.take().filter(|_| st.scan.is_some()) {
+                ui.set_status(handed_over_note(handed, st.pending.len()).into());
+            }
             ui.set_busy(false);
         });
     });
+}
+
+/// The status line after the first read of the disks in a window that was handed a queue: how many of the
+/// `handed` operations survived the check. When none did, the notice that explains why is already on screen.
+fn handed_over_note(handed: usize, kept: usize) -> String {
+    match (handed, kept) {
+        (_, 0) => String::new(),
+        (h, k) if h == k => format!("Se recuperaron {k} operación(es) pendiente(s) de la ventana anterior: revisa la lista y pulsa Aplicar."),
+        (h, k) => format!("Se recuperaron {k} de {h} operación(es) pendiente(s) de la ventana anterior: revisa la lista y pulsa Aplicar."),
+    }
+}
+
+/// The command line the elevated copy is started with, as a PowerShell expression. The path goes between quotes
+/// because the temp folder can have spaces in it, and travels in `PM_QUEUE`, never inside the script text.
+const HANDOFF_ARGUMENTS: &str = "('--cola \"' + $env:PM_QUEUE + '\"')";
+
+/// Starts the program again as administrator, taking the queue along if there is one. Returns the error to show;
+/// on success the caller closes this window.
+fn relaunch_elevated(exe: &std::path::Path, queue: &[QueuedOp]) -> Result<(), String> {
+    let file = if queue.is_empty() { None } else { Some(handoff::save(queue)?) };
+    let mut env = vec![("PM_EXE", exe.to_string_lossy().into_owned())];
+    let script = match &file {
+        Some(path) => {
+            env.push(("PM_QUEUE", path.to_string_lossy().into_owned()));
+            format!("Start-Process -FilePath $env:PM_EXE -ArgumentList {HANDOFF_ARGUMENTS} -Verb RunAs")
+        }
+        None => "Start-Process -FilePath $env:PM_EXE -Verb RunAs".to_string(),
+    };
+    let res = disks::run_powershell(&script, &env);
+    if let (Err(_), Some(path)) = (&res, &file) {
+        // The prompt was refused or the program did not start: this window stays, and keeps its queue.
+        handoff::discard(path);
+    }
+    res.map(|_| ()).map_err(|e| format!("No se pudo reiniciar como administrador: {e}"))
 }
 
 /// What a double click on a partition opens: the root of its drive, as the disk really is. Only a partition that
@@ -792,9 +834,27 @@ fn run_batch(list: &[QueuedOp], weak: &slint::Weak<MainWindow>, dry_run: bool) -
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
-    let dry_run = std::env::args().any(|a| a == "--simulate");
-    let shared: Shared = Arc::new(Mutex::new(State { dry_run, ..State::default() }));
+    let args: Vec<String> = std::env::args().collect();
+    let dry_run = args.iter().any(|a| a == "--simulate");
+    let mut state = State { dry_run, ..State::default() };
+    // Started by the previous window with its queue: take the operations over (they are checked, not applied).
+    let mut handoff_error = None;
+    if let Some(path) = handoff::path_from_args(&args) {
+        match handoff::load(&path) {
+            Ok(ops) => {
+                state.handed_over = Some(ops.len()).filter(|n| *n > 0);
+                state.pending = ops;
+            }
+            Err(e) => handoff_error = Some(e),
+        }
+    }
+    let shared: Shared = Arc::new(Mutex::new(state));
     ui.set_simulate(dry_run);
+    if let Some(e) = handoff_error {
+        ui.set_dlg_title("".into());
+        ui.set_dlg_message(e.into());
+        ui.set_dialog("message".into());
+    }
 
     ui.on_refresh({
         let (weak, shared) = (ui.as_weak(), shared.clone());
@@ -1049,21 +1109,20 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.on_relaunch_admin({
-        let weak = ui.as_weak();
+        let (weak, shared) = (ui.as_weak(), shared.clone());
         move || {
             let Ok(exe) = std::env::current_exe() else { return };
+            let queue = lock(&shared).pending.clone();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let res = disks::run_powershell(
-                    "Start-Process -FilePath $env:PM_EXE -Verb RunAs",
-                    &[("PM_EXE", exe.to_string_lossy().into_owned())],
-                );
+                let res = relaunch_elevated(&exe, &queue);
                 let _ = weak.upgrade_in_event_loop(move |ui| match res {
-                    Ok(_) => {
+                    Ok(()) => {
                         let _ = slint::quit_event_loop();
                     }
                     Err(e) => {
-                        ui.set_dlg_message(format!("No se pudo reiniciar como administrador: {e}").into());
+                        ui.set_dlg_title("".into());
+                        ui.set_dlg_message(e.into());
                         ui.set_dialog("message".into());
                     }
                 });
@@ -1762,6 +1821,53 @@ mod tests {
         assert_eq!(st.view.scan.disks[0].items[0].label, "Nueva", "what still fits is still shown");
         // Once trimmed, recomputing again says nothing.
         assert_eq!(st.recompute().0, None);
+    }
+
+    #[test]
+    fn a_queue_handed_over_by_the_previous_window_is_checked_like_any_other() {
+        // The operations as the previous window held them, carried through the file.
+        let mut before = state(vec![disk_with_two_partitions()]);
+        let op = build_op(&before, row_at(&before, MIB), "label", "Nueva", "").unwrap();
+        queue(&mut before, op);
+        let op = build_op(&before, row_at(&before, 20 * GIB + MIB), "label", "Otra", "").unwrap();
+        queue(&mut before, op);
+        let dir = std::env::temp_dir();
+        let path = handoff::save(&before.pending).unwrap();
+        let handed = handoff::load(&path).unwrap();
+        assert_eq!(handed, before.pending);
+        assert!(path.starts_with(&dir) && !path.exists());
+
+        // The new window starts with them and the disks as they are: everything fits, nothing was applied.
+        let mut st = State { scan: Some(scan(vec![disk_with_two_partitions()])), pending: handed.clone(), ..State::default() };
+        assert_eq!(st.recompute().0, None);
+        assert_eq!(st.pending, before.pending);
+        assert_eq!(st.view.scan.disks[0].items[0].label, "Nueva", "they are drawn as pending changes");
+        assert_eq!(handed_over_note(2, st.pending.len()), "Se recuperaron 2 operación(es) pendiente(s) de la ventana anterior: revisa la lista y pulsa Aplicar.");
+
+        // The disks changed while the window restarted: the ones that no longer fit are dropped with the usual notice.
+        let mut changed = disk_with_two_partitions();
+        changed.items.remove(2);
+        let mut st = State { scan: Some(scan(vec![changed])), pending: handed, ..State::default() };
+        let notice = st.recompute().0.expect("the queue should have been trimmed");
+        assert!(notice.contains("Se descartaron 1 operación"), "{notice}");
+        assert_eq!(st.pending.len(), 1);
+        assert_eq!(handed_over_note(2, st.pending.len()), "Se recuperaron 1 de 2 operación(es) pendiente(s) de la ventana anterior: revisa la lista y pulsa Aplicar.");
+    }
+
+    #[test]
+    fn the_status_line_after_a_handover_stays_quiet_when_nothing_survived() {
+        // The dialog that lists what was dropped already says it all.
+        assert_eq!(handed_over_note(3, 0), "");
+    }
+
+    #[test]
+    fn the_queue_path_reaches_the_elevated_window_whole_even_with_spaces_and_quotes() {
+        let path = r"C:\Users\Nombre Apellido\AppData\Local\Temp\partition-mann-cola-0123.json";
+        let out = disks::run_powershell(&format!("Write-Output {HANDOFF_ARGUMENTS}"), &[("PM_QUEUE", path.to_string())]).unwrap();
+        assert_eq!(out.trim(), format!("--cola \"{path}\""));
+        // And the receiving side reads back exactly that path.
+        let args = vec!["partition_mann.exe".to_string(), "--cola".to_string(), path.to_string()];
+        assert_eq!(handoff::path_from_args(&args), Some(std::path::PathBuf::from(path)));
     }
 
     #[test]

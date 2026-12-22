@@ -27,7 +27,7 @@ const WORD_FORMAT: &str = "FORMATEAR";
 const WORD_DELETE: &str = "BORRAR";
 
 /// A new partition inside a free gap. The position is absolute (bytes from the start of the disk).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NewVolume {
     pub offset: u64,
     pub size: u64,
@@ -39,7 +39,7 @@ pub struct NewVolume {
 }
 
 /// Create one or several partitions, formatted, inside an unallocated gap.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CreateSpec {
     /// Table style the disk had when planning ("GPT", "MBR" or "RAW") and the one it must have when creating.
     pub disk_style: String,
@@ -51,7 +51,7 @@ pub struct CreateSpec {
 }
 
 /// How a disk is recognised: its number can change (a USB disk plugged in or out, a reboot), these cannot.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DiskId {
     pub name: String,
     pub serial: String,
@@ -71,7 +71,7 @@ impl DiskId {
 /// What an operation acts on, as it was when the operation was queued: a partition or, for a
 /// creation, the free gap. Where it starts never changes while the queue runs (nothing in it moves
 /// or resizes a partition), so the start identifies it even before it exists.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub offset: u64,
     pub size: u64,
@@ -82,7 +82,7 @@ pub struct Target {
     pub title: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OpKind {
     Format { fs: String, label: String },
     Label { label: String },
@@ -94,7 +94,7 @@ pub enum OpKind {
     SetStyle { from: Style, to: Style },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct QueuedOp {
     pub disk: u32,
     pub id: DiskId,

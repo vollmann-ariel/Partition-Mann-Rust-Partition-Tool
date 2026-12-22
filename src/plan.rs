@@ -53,7 +53,7 @@ fn ceil_mib(v: u64) -> u64 {
 
 // ---------------------------------------------------------------- types
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Style {
     Gpt,
     Mbr,

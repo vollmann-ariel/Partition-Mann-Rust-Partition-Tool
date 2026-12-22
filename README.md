@@ -26,7 +26,7 @@ read-only mode; start it with `--simulate` to check every operation without writ
 | **Format**, **change label**, **change drive letter**, **delete partition**, **delete all** (queues one delete per partition of the chosen disk; it is refused as a whole if any of them cannot be deleted) | Real (deleting is refused for the disk that holds Windows, for system / boot partitions, for the Windows drive and for the drive the app runs from; deleting a logical partition of an MBR disk also removes the extended partition that held it once it is empty) |
 | **Initialize to GPT / MBR** (switches the partition table of a disk that has no partitions to the other style; the item is dimmed, with the reason, for any disk that has partitions, is not initialized or holds Windows) | Real |
 | **Stacked changes**: everything you queue is drawn on the disk map right away (pending partitions are marked in amber), and the next change is planned on that result, so you can create, label, format, re-letter and delete one on top of the other and apply the whole list in one go | Real |
-| Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT keeping the data, recover partition, rescue media, built-in tools | Interface only: shown disabled with a "not implemented" note |
+| Resize / move, merge, clean disk, clone / migrate, convert MBR ⇄ GPT keeping the data, recover partition, rescue media, built-in tools | Not implemented: their entries in the side menu (and the matching shortcuts on the home page) are greyed out and cannot be opened |
 
 The interface language is Spanish.
 
@@ -87,7 +87,13 @@ The app is deliberately conservative, because a mistake here destroys data.
   disks, but writes nothing.
 
 Changing disks requires running as administrator. Without it the app opens in read-only mode and
-offers a "restart as administrator" button.
+offers a "restart as administrator" button. If operations are already queued when you press it, they
+come along: the old window writes the queue to a file in `%TEMP%` (random name, valid for ten minutes) and
+starts the new one with `--cola <file>`, which reads it and deletes it. The operations are checked against
+the disks as they are by then (any that no longer fit are dropped with a notice) and are never applied by
+themselves: you still review the list, press Apply and type the confirmation word. If the prompt is
+refused, the old window stays open with its queue; if the file cannot be read, the new window starts with an
+empty queue and says why.
 
 ## How it talks to Windows
 
@@ -162,6 +168,7 @@ Only run them on a disk whose free space you do not mind losing.
 | `src/ops.rs` | Real operations (create, format, label, letter, delete) with their guards and post-checks |
 | `src/preview.rs` | Projects the queue onto a copy of the scan: what the disks will look like once it has run |
 | `src/apply.rs` | Applies the queue (whole-queue check, then one operation at a time); shared by the Apply button and the real-disk test |
+| `src/handoff.rs` | Hands the queue to the copy that restarts as administrator (temp file, checked on reading) |
 | `src/diag.rs` | Read-only diagnostics shown on the home page |
 | `src/real_disk_test.rs` | The ignored real-disk tests |
 | `ui/*.slint` | Interface; `ui/icons/*.svg` are original icons |

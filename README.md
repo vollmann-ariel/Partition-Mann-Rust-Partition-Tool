@@ -83,6 +83,10 @@ The app is deliberately conservative, because a mistake here destroys data.
   `Remove-Partition`, `diskpart`, etc.
 - **No injection.** Values typed by the user travel in environment variables, never inside the
   PowerShell text.
+- **Keyboard in dialogs.** Escape cancels any dialog. Enter adds the operation to the queue (label and
+  format: from the text field; delete, delete all, initialize and drive letter: anywhere in the dialog);
+  in the drive-letter dialog, typing a letter picks it if it is free. In the confirmation dialog Enter
+  applies only once the confirmation word has been typed in full. The split / create dialog is unchanged.
 - **Simulation mode.** `--simulate` runs the whole flow, including the checks against the real
   disks, but writes nothing.
 

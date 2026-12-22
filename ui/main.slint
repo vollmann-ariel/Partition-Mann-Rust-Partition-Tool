@@ -153,6 +153,8 @@ export component MainWindow inherits Window {
     callback plan-field(string, string);
     callback plan-step(string, int);
     callback plan-accept();
+    // A letter typed in the "change drive letter" dialog: Rust picks it from `free-letters` if it is there.
+    callback pick-letter(string);
     callback plan-close();
     callback undo();
     callback redo();
@@ -620,7 +622,59 @@ export component MainWindow inherits Window {
         }
 
         // ---------- Modal dialogs ----------
-        if root.dialog != "": Rectangle {
+        // The keyboard of every dialog: Escape cancels, Enter adds to the queue (or goes on), and in the
+        // letter dialog typing a letter picks it. The dialogs with a text field (label, format, confirmation
+        // word) answer Enter from the field itself, which keeps the focus.
+        if root.dialog != "": FocusScope {
+            width: parent.width;
+            height: parent.height;
+            property <string> shown: root.dialog;
+            init => { self.focus(); }
+            // A new dialog has no focused item yet (the previous one's was removed): take it back.
+            changed shown => { self.focus(); }
+            capture-key-pressed(e) => {
+                if (e.text == Key.Escape && !root.busy) {
+                    if (root.dialog == "plan") {
+                        root.plan-close();
+                    } else {
+                        root.dialog = "";
+                        root.dlg-title = "";
+                    }
+                    return accept;
+                }
+                reject
+            }
+            key-pressed(e) => {
+                if (root.busy) {
+                    return reject;
+                }
+                if (e.text == Key.Return) {
+                    if (root.dialog == "letter") {
+                        root.queue-op("letter", root.dlg-letter, "");
+                    } else if (root.dialog == "delete") {
+                        root.queue-op("delete", "", "");
+                    } else if (root.dialog == "delete-all") {
+                        root.queue-op("delete-all", "", "");
+                    } else if (root.dialog == "set-style") {
+                        root.queue-op("set-style", "", "");
+                    } else if (root.dialog == "apply" && !root.apply-needs-word) {
+                        root.apply(root.confirm-text);
+                    } else if (root.dialog == "message") {
+                        root.dialog = "";
+                        root.dlg-title = "";
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                if (root.dialog == "letter" && e.text.character-count == 1 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+                    root.pick-letter(e.text);
+                    return accept;
+                }
+                reject
+            }
+
+            Rectangle {
             width: parent.width;
             height: parent.height;
             background: #000000a0;
@@ -635,7 +689,13 @@ export component MainWindow inherits Window {
                     text: "\{root.sel-title} quedará vacía. La operación se pone en cola y solo se ejecuta al pulsar Aplicar.";
                 }
                 Text { text: "Etiqueta del volumen"; font-size: 12px; color: Theme.text-dim; }
-                TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
+                TextField {
+                    value: root.dlg-label;
+                    placeholder: "Sin etiqueta";
+                    autofocus: true;
+                    edited(t) => { root.dlg-label = t; }
+                    accepted => { root.queue-op("format", root.dlg-label, root.dlg-fs); }
+                }
                 Text { text: "Sistema de archivos"; font-size: 12px; color: Theme.text-dim; }
                 Select { model: ["NTFS", "exFAT", "FAT32"]; value: root.dlg-fs; picked(v) => { root.dlg-fs = v; } }
                 if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
@@ -652,7 +712,13 @@ export component MainWindow inherits Window {
                 y: (parent.height - self.height) / 2;
                 title: "Cambiar etiqueta";
                 Text { text: root.sel-title; wrap: word-wrap; color: Theme.text-dim; font-size: 12px; }
-                TextField { value: root.dlg-label; placeholder: "Sin etiqueta"; edited(t) => { root.dlg-label = t; } }
+                TextField {
+                    value: root.dlg-label;
+                    placeholder: "Sin etiqueta";
+                    autofocus: true;
+                    edited(t) => { root.dlg-label = t; }
+                    accepted => { root.queue-op("label", root.dlg-label, ""); }
+                }
                 if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
                 HorizontalLayout {
                     alignment: end;
@@ -755,7 +821,18 @@ export component MainWindow inherits Window {
                     title: "Cambios irreversibles";
                     text: root.apply-warning;
                 }
-                if root.apply-needs-word: TextField { value: root.confirm-text; placeholder: "Escribe aquí la palabra de confirmación"; edited(t) => { root.confirm-text = t; } }
+                if root.apply-needs-word: TextField {
+                    value: root.confirm-text;
+                    placeholder: "Escribe aquí la palabra de confirmación";
+                    autofocus: true;
+                    edited(t) => { root.confirm-text = t; }
+                    // Enter goes on only with the word typed in full, exactly as the button does.
+                    accepted => {
+                        if (root.confirm-text == root.apply-word) {
+                            root.apply(root.confirm-text);
+                        }
+                    }
+                }
                 if root.dlg-error != "": Text { text: root.dlg-error; wrap: word-wrap; color: Theme.danger; font-size: 12px; }
                 HorizontalLayout {
                     alignment: end;
@@ -796,6 +873,7 @@ export component MainWindow inherits Window {
                     alignment: end;
                     Button { text: "Aceptar"; primary: true; clicked => { root.dialog = ""; root.dlg-title = ""; } }
                 }
+            }
             }
         }
 

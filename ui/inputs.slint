@@ -159,7 +159,11 @@ export component TextField inherits Rectangle {
     in property <string> value;
     in property <string> placeholder;
     in property <bool> enabled: true;
+    // Takes the keyboard focus when it appears, so a dialog made of this field alone can be answered by typing.
+    in property <bool> autofocus: false;
     callback edited(string);
+    // Enter was pressed.
+    callback accepted();
 
     height: 30px;
     border-radius: 5px;
@@ -167,6 +171,16 @@ export component TextField inherits Rectangle {
     border-color: input.has-focus ? Theme.accent : Theme.field-border;
     background: root.enabled ? Theme.field : Theme.field-off;
 
+    // A beat after appearing, not on `init`: whatever takes the focus while the dialog is being set up
+    // (the dialog's own key handler does) must not end up with it.
+    focus-timer := Timer {
+        interval: 30ms;
+        running: root.autofocus;
+        triggered => {
+            self.running = false;
+            input.focus();
+        }
+    }
     changed value => {
         if (input.text != root.value) {
             input.text = root.value;
@@ -185,6 +199,7 @@ export component TextField inherits Rectangle {
         single-line: true;
         selection-background-color: Theme.accent;
         edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
     }
     if input.text == "" && root.placeholder != "": Text {
         x: 10px;

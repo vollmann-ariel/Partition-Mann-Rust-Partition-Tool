@@ -14,7 +14,7 @@ use disks::{fmt_bytes, Disk, Item, Kind, Scan};
 use ops::{OpKind, QueuedOp};
 use plan::{PartType, Seg, Style};
 use preview::Preview;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 slint::include_modules!();
@@ -696,6 +696,13 @@ fn handed_over_note(handed: usize, kept: usize) -> String {
     }
 }
 
+/// The free letter that a typed key stands for (any case), if it is on offer.
+fn letter_for_key(free: &[String], typed: &str) -> Option<String> {
+    let mut chars = typed.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+    free.iter().find(|l| l.chars().next().is_some_and(|f| f.eq_ignore_ascii_case(&c))).cloned()
+}
+
 /// The command line the elevated copy is started with, as a PowerShell expression. The path goes between quotes
 /// because the temp folder can have spaces in it, and travels in `PM_QUEUE`, never inside the script text.
 const HANDOFF_ARGUMENTS: &str = "('--cola \"' + $env:PM_QUEUE + '\"')";
@@ -1127,6 +1134,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        }
+    });
+
+    // A letter typed while the drive-letter dialog is open picks that letter, if it is free.
+    ui.on_pick_letter({
+        let weak = ui.as_weak();
+        move |typed| {
+            let ui = weak.unwrap();
+            let free: Vec<String> = ui.get_free_letters().iter().map(|s| s.to_string()).collect();
+            if let Some(letter) = letter_for_key(&free, &typed) {
+                ui.set_dlg_letter(letter.into());
+            }
         }
     });
 
@@ -1852,6 +1871,17 @@ mod tests {
         assert!(notice.contains("Se descartaron 1 operación"), "{notice}");
         assert_eq!(st.pending.len(), 1);
         assert_eq!(handed_over_note(2, st.pending.len()), "Se recuperaron 1 de 2 operación(es) pendiente(s) de la ventana anterior: revisa la lista y pulsa Aplicar.");
+    }
+
+    #[test]
+    fn a_typed_key_picks_the_free_letter_it_stands_for() {
+        let free: Vec<String> = ["E", "G", "H"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(letter_for_key(&free, "g").as_deref(), Some("G"));
+        assert_eq!(letter_for_key(&free, "H").as_deref(), Some("H"));
+        // Taken letters, other characters and several characters pick nothing.
+        for typed in ["f", "1", " ", "", "ge", "ñ"] {
+            assert_eq!(letter_for_key(&free, typed), None, "{typed:?}");
+        }
     }
 
     #[test]
